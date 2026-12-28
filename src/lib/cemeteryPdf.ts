@@ -92,7 +92,7 @@ export function exportCemeteryReportPdf(
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8);
         doc.setTextColor(6, 95, 70);
-        doc.text('★ U.S. VETERAN', margin + 160, cy);
+        doc.text('U.S. VETERAN', margin + 160, cy);
       }
 
       cy += 14;
