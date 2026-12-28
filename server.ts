@@ -1,21 +1,26 @@
+import 'dotenv/config';
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 
-const geminiApiKey = process.env.GEMINI_API_KEY;
-const ai = geminiApiKey
-  ? new GoogleGenAI({
-      apiKey: geminiApiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    })
-  : undefined;
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-const audioAi = geminiApiKey
-  ? new GoogleGenAI({
-      apiKey: geminiApiKey,
-      apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    })
-  : undefined;
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+// Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -40,6 +45,11 @@ const ARCHIVE_HEADERS = {
   'User-Agent': 'HeritageLedger/1.0 (https://heritage-ledger.app; archival-research)',
   Accept: 'application/json',
 };
+
+const FAST_MODEL = 'gemini-3.5-flash-lite';
+const COOLDOWN_MS = 10 * 60 * 1000;
+let searchGroundingCooldownUntil = 0;
+let heliumCooldownUntil = 0;
 
 function isQuotaErrorMessage(msg: string): boolean {
   const lower = msg.toLowerCase();
@@ -426,43 +436,9 @@ async function fetchPublicWebApis(
   return results;
 }
 
-function workerJsonBodyParser(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-): void {
-  if (!req.is('application/json')) {
-    req.body = {};
-    next();
-    return;
-  }
-
-  const maxBytes = 2 * 1024 * 1024;
-  let rawBody = '';
-  let size = 0;
-  req.setEncoding('utf8');
-  req.on('data', (chunk: string) => {
-    size += Buffer.byteLength(chunk, 'utf8');
-    if (size <= maxBytes) rawBody += chunk;
-  });
-  req.on('end', () => {
-    if (size > maxBytes) {
-      res.status(413).json({ error: 'Request body is too large.' });
-      return;
-    }
-    try {
-      req.body = rawBody ? JSON.parse(rawBody) : {};
-      next();
-    } catch {
-      res.status(400).json({ error: 'Invalid JSON request body.' });
-    }
-  });
-  req.on('error', next);
-}
-
-export function createApp(options: { workerMode?: boolean } = {}) {
+async function createApp() {
   const app = express();
-  app.use(options.workerMode ? workerJsonBodyParser : express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -541,9 +517,13 @@ export function createApp(options: { workerMode?: boolean } = {}) {
       .filter(Boolean)
       .join('\n');
 
-    if (!ai) {
-      geminiError = 'GEMINI_API_KEY is not configured in Secrets.';
+    if (!process.env.GEMINI_API_KEY) {
+      geminiError =
+        'AI web search is paused because GEMINI_API_KEY is not configured. Add it in AI Studio Settings > Secrets (or your host environment variables) to enable live AI search summaries. Open historical archives are still searched below.';
       skipParseStep = true;
+    } else if (Date.now() < searchGroundingCooldownUntil) {
+      geminiError =
+        'Live Google Search grounding is temporarily paused (free-tier daily limit reached). Showing open historical archives with fast AI synthesis.';
     } else {
       try {
         const searchInteraction = await withTimeout(
@@ -569,7 +549,7 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
             generation_config: { thinking_level: isDeep ? 'medium' : 'low' },
             store: false,
           }),
-          isDeep ? 18000 : 12000,
+          isDeep ? 9000 : 7000,
           'Gemini Search Grounding'
         );
 
@@ -592,24 +572,40 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
         }
       } catch (err) {
         const formatted = formatGeminiError(err, 'Failed to run Gemini Search Grounding.');
-        geminiError = formatted.message;
-        if (formatted.isQuota || formatted.isTimeout || formatted.status === 403) {
-          skipParseStep = true;
+        if (formatted.isQuota || formatted.isTimeout) {
+          searchGroundingCooldownUntil = Date.now() + COOLDOWN_MS;
+          geminiError =
+            'Live Google Search grounding is temporarily paused (free-tier daily limit reached). Showing open historical archives with fast AI synthesis.';
+        } else {
+          geminiError = formatted.message;
+          if (formatted.status === 403) {
+            skipParseStep = true;
+          }
         }
       }
     }
 
-    const publicRecords = await publicApiPromise;
+    let publicRecords = await publicApiPromise;
+
+    // If full query (name + year + place) returned 0 hits from open archives, retry with name only
+    if (publicRecords.length === 0 && apiQuery.toLowerCase() !== searchSubject.toLowerCase()) {
+      publicRecords = await fetchPublicWebApis(searchSubject, {
+        deepMode: isDeep,
+        category: validCategory,
+      });
+    }
+
     let structuredCandidates: SearchCandidate[] = [];
     let researchBrief = '';
     let suggestedQueries: string[] = [];
 
-    if (!skipParseStep && ai && (groundedFindings || publicRecords.length > 0)) {
+    if (!skipParseStep && process.env.GEMINI_API_KEY && (groundedFindings || publicRecords.length > 0)) {
       try {
         const parseInteraction = await withTimeout(
           ai.interactions.create({
-            model: 'gemini-helium',
-          input: `Convert these genealogical search findings and modern web API hits into a JSON object containing:
+            model: FAST_MODEL,
+            generation_config: { thinking_level: 'minimal' },
+            input: `Convert these genealogical search findings and modern web API hits into a JSON object containing:
 - "researchBrief": a concise 2–4 sentence synthesis of the strongest findings, name/date clues, or gaps found (or what to try next).
 - "suggestedQueries": an array of 3–4 focused follow-up search strings to dig deeper (e.g., spelling variants, county archives, spouse/parent queries).
 - "candidates": an array of structured person/record entries ready for family tree import or citation.
@@ -709,7 +705,7 @@ STRICT RULE: Exclude any record whose sourceUrl contains "familysearch.org". Onl
       structuredCandidates = publicRecords;
     }
 
-    if (geminiError && structuredCandidates.length === 0) {
+    if (geminiError && structuredCandidates.length === 0 && process.env.GEMINI_API_KEY) {
       return res.status(isQuotaErrorMessage(geminiError) ? 429 : 502).json({
         error: geminiError,
         candidates: [],
@@ -732,8 +728,11 @@ STRICT RULE: Exclude any record whose sourceUrl contains "familysearch.org". Onl
 
   // Dedicated Genealogy & DNA Interpretation AI Chat Assistant
   app.post('/api/ai/genealogy-chat', async (req, res) => {
-    if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({
+        error:
+          'GEMINI_API_KEY is not configured. Add it in AI Studio Settings > Secrets or your host environment variables.',
+      });
     }
 
     const { messages = [], treeContext = '', dnaContext = '' } = req.body ?? {};
@@ -756,18 +755,53 @@ ${String(dnaContext).slice(0, 2500)}`;
       .map((m: { role: string; text: string }) => `${m.role === 'user' ? 'User' : 'Genealogy Assistant'}: ${m.text}`)
       .join('\n\n');
 
+    const useHelium = Date.now() >= heliumCooldownUntil;
     try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
-          model: 'gemini-helium',
-          input: formattedTranscript,
-          system_instruction: systemInstruction,
-          tools: [{ type: 'google_search' }],
-          store: false,
-        }),
-        20000,
-        'Genealogy Assistant'
-      );
+      let interaction;
+      if (useHelium) {
+        try {
+          interaction = await withTimeout(
+            ai.interactions.create({
+              model: 'gemini-helium',
+              input: formattedTranscript,
+              system_instruction: systemInstruction,
+              tools: [{ type: 'google_search' }],
+              generation_config: { thinking_level: 'low' },
+              store: false,
+            }),
+            8000,
+            'Genealogy Assistant'
+          );
+        } catch (primaryErr) {
+          const fmt = formatGeminiError(primaryErr, 'Primary assistant unavailable.');
+          if (fmt.isQuota || fmt.isTimeout) {
+            heliumCooldownUntil = Date.now() + COOLDOWN_MS;
+          }
+          interaction = await withTimeout(
+            ai.interactions.create({
+              model: FAST_MODEL,
+              input: formattedTranscript,
+              system_instruction: systemInstruction,
+              generation_config: { thinking_level: 'minimal' },
+              store: false,
+            }),
+            12000,
+            'Fast Genealogy Assistant'
+          );
+        }
+      } else {
+        interaction = await withTimeout(
+          ai.interactions.create({
+            model: FAST_MODEL,
+            input: formattedTranscript,
+            system_instruction: systemInstruction,
+            generation_config: { thinking_level: 'minimal' },
+            store: false,
+          }),
+          12000,
+          'Fast Genealogy Assistant'
+        );
+      }
 
       const citations: Array<{ url: string; title?: string }> = [];
       for (const step of interaction.steps ?? []) {
@@ -798,8 +832,11 @@ ${String(dnaContext).slice(0, 2500)}`;
 
   // Family Story Narrative Drafter (turns verified tree facts into editorial chronicle prose)
   app.post('/api/ai/draft-story', async (req, res) => {
-    if (!ai) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({
+        error:
+          'GEMINI_API_KEY is not configured. Add it in AI Studio Settings > Secrets or your host environment variables.',
+      });
     }
 
     const { title = '', year = '', location = '', peopleFacts = '' } = req.body ?? {};
@@ -807,25 +844,62 @@ ${String(dnaContext).slice(0, 2500)}`;
       return res.status(400).json({ error: 'Provide a story title or linked relative facts.' });
     }
 
-    try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
-          model: 'gemini-helium',
-          input: `Write a refined, historically grounded editorial family chronicle (250–380 words) based ONLY on these verified facts and historical era context:
+    const storyPrompt = `Write a refined, historically grounded editorial family chronicle (250–380 words) based ONLY on these verified facts and historical era context:
 Title: ${title}
 Year: ${year}
 Location: ${location}
 Verified Family Facts:
 ${String(peopleFacts).slice(0, 2500)}
 
-Keep the tone documentary, literary, and warm without inventing unverified relatives.`,
-          system_instruction:
-            'You are an editorial family historian. Craft vivid, factual prose anchored in the provided dates, places, and occupations without fabricating genealogical claims.',
-          store: false,
-        }),
-        20000,
-        'Story Drafter'
-      );
+Keep the tone documentary, literary, and warm without inventing unverified relatives.`;
+    const storySystem =
+      'You are an editorial family historian. Craft vivid, factual prose anchored in the provided dates, places, and occupations without fabricating genealogical claims.';
+
+    try {
+      let interaction;
+      if (Date.now() >= heliumCooldownUntil) {
+        try {
+          interaction = await withTimeout(
+            ai.interactions.create({
+              model: 'gemini-helium',
+              input: storyPrompt,
+              system_instruction: storySystem,
+              generation_config: { thinking_level: 'low' },
+              store: false,
+            }),
+            8000,
+            'Story Drafter'
+          );
+        } catch (primaryErr) {
+          const fmt = formatGeminiError(primaryErr, 'Primary drafter unavailable.');
+          if (fmt.isQuota || fmt.isTimeout) {
+            heliumCooldownUntil = Date.now() + COOLDOWN_MS;
+          }
+          interaction = await withTimeout(
+            ai.interactions.create({
+              model: FAST_MODEL,
+              input: storyPrompt,
+              system_instruction: storySystem,
+              generation_config: { thinking_level: 'minimal' },
+              store: false,
+            }),
+            12000,
+            'Fast Story Drafter'
+          );
+        }
+      } else {
+        interaction = await withTimeout(
+          ai.interactions.create({
+            model: FAST_MODEL,
+            input: storyPrompt,
+            system_instruction: storySystem,
+            generation_config: { thinking_level: 'minimal' },
+            store: false,
+          }),
+          12000,
+          'Fast Story Drafter'
+        );
+      }
 
       return res.json({ draft: interaction.output_text || '' });
     } catch (err) {
@@ -836,8 +910,11 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
 
   // Oral History Audio Transcription using gemini-3.5-transcribe on v1beta
   app.post('/api/ai/transcribe-audio', async (req, res) => {
-    if (!audioAi) {
-      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({
+        error:
+          'GEMINI_API_KEY is not configured. Add it in AI Studio Settings > Secrets or your host environment variables.',
+      });
     }
 
     const { audioBase64 = '', mimeType = '' } = req.body ?? {};
@@ -919,5 +996,24 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
     return next(err);
   });
 
-  return app;
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Heritage Ledger server running on http://0.0.0.0:${PORT}`);
+  });
 }
+
+createApp();

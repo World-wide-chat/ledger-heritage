@@ -27,6 +27,7 @@ import {
   type DeepSearchSource,
   type SearchCategory,
 } from '../lib/deepSearch';
+import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
 import { MAX_LENGTHS, type Person, type WebRecordCandidate } from '../types';
 
 interface RecordSearchAndHintsProps {
@@ -39,6 +40,7 @@ interface RecordSearchAndHintsProps {
   initialDeepMode?: boolean;
   initialCategory?: SearchCategory;
   onClearInitialQuery?: () => void;
+  onFilterChange?: (filters: { category: SearchCategory; deepMode: boolean }) => void;
 }
 
 export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
@@ -51,20 +53,24 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   initialDeepMode = true,
   initialCategory = 'all',
   onClearInitialQuery,
+  onFilterChange,
 }) => {
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [birthYear, setBirthYear] = useState('');
-  const [birthPlace, setBirthPlace] = useState('');
-  const [deathYear, setDeathYear] = useState('');
-  const [deathPlace, setDeathPlace] = useState('');
-  const [spouseName, setSpouseName] = useState('');
-  const [parentNames, setParentNames] = useState('');
-  const [occupation, setOccupation] = useState('');
-  const [extraContext, setExtraContext] = useState('');
-  const [category, setCategory] = useState<SearchCategory>(initialCategory);
-  const [deepMode, setDeepMode] = useState<boolean>(initialDeepMode);
-  const [showClues, setShowClues] = useState(false);
+  const savedFormRef = useRef(getLocalWorkspacePart(userId, 'archiveForm'));
+  const saved = initialQuery ? null : savedFormRef.current;
+
+  const [firstName, setFirstName] = useState(saved?.firstName || '');
+  const [lastName, setLastName] = useState(saved?.lastName || '');
+  const [birthYear, setBirthYear] = useState(saved?.birthYear || '');
+  const [birthPlace, setBirthPlace] = useState(saved?.birthPlace || '');
+  const [deathYear, setDeathYear] = useState(saved?.deathYear || '');
+  const [deathPlace, setDeathPlace] = useState(saved?.deathPlace || '');
+  const [spouseName, setSpouseName] = useState(saved?.spouseName || '');
+  const [parentNames, setParentNames] = useState(saved?.parentNames || '');
+  const [occupation, setOccupation] = useState(saved?.occupation || '');
+  const [extraContext, setExtraContext] = useState(saved?.extraContext || '');
+  const [category, setCategory] = useState<SearchCategory>(saved?.category || initialCategory);
+  const [deepMode, setDeepMode] = useState<boolean>(saved?.deepMode ?? initialDeepMode);
+  const [showClues, setShowClues] = useState<boolean>(saved?.showClues ?? false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,9 +84,51 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [mergeTargetByKey, setMergeTargetByKey] = useState<Record<string, string>>({});
   const [logSaved, setLogSaved] = useState(false);
-  const [lastQueryLabel, setLastQueryLabel] = useState('');
+  const [lastQueryLabel, setLastQueryLabel] = useState(saved?.lastQueryLabel || '');
 
   const lastAutoQueryRef = useRef<string>('');
+
+  useEffect(() => {
+    onFilterChange?.({ category, deepMode });
+  }, [category, deepMode, onFilterChange]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      updateArchiveFormLocal(userId, {
+        firstName,
+        lastName,
+        birthYear,
+        birthPlace,
+        deathYear,
+        deathPlace,
+        spouseName,
+        parentNames,
+        occupation,
+        extraContext,
+        showClues,
+        lastQueryLabel,
+        category,
+        deepMode,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    userId,
+    firstName,
+    lastName,
+    birthYear,
+    birthPlace,
+    deathYear,
+    deathPlace,
+    spouseName,
+    parentNames,
+    occupation,
+    extraContext,
+    showClues,
+    lastQueryLabel,
+    category,
+    deepMode,
+  ]);
 
   const runSearch = useCallback(
     async (

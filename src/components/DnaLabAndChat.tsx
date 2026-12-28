@@ -30,6 +30,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeReadJson } from '../lib/deepSearch';
+import { getLocalWorkspacePart, updateDnaLocal } from '../lib/workspaceState';
 import {
   computeDnaMatch,
   createSampleRawDnaFileContent,
@@ -54,6 +55,8 @@ interface DnaLabAndChatProps {
   treeId?: string | null;
   dnaLinks?: DnaBranchLink[];
   canEdit?: boolean;
+  initialSideFilter?: 'all' | DnaLineSide;
+  onSideFilterChange?: (side: 'all' | DnaLineSide) => void;
   onLogActivity?: (action: string, summary: string, personId?: string) => void;
   onSelectPersonInTree?: (personId: string) => void;
 }
@@ -74,12 +77,22 @@ export const DnaLabAndChat: React.FC<DnaLabAndChatProps> = ({
   treeId,
   dnaLinks = [],
   canEdit = false,
+  initialSideFilter = 'all',
+  onSideFilterChange,
   onLogActivity,
   onSelectPersonInTree,
 }) => {
+  const defaultAiGreeting = {
+    role: 'assistant' as const,
+    text: 'Hello! I am your genetic genealogy & archival assistant. Upload your raw DNA kit or click any match to analyze shared centimorgans (cM), chromosome segments, haplogroups, and research next steps.',
+  };
+  const savedDna = useMemo(() => getLocalWorkspacePart(userId, 'dna'), [userId]);
+
   const [dnaProfiles, setDnaProfiles] = useState<DnaProfile[]>([]);
   const [chats, setChats] = useState<DnaChat[]>([]);
-  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [activeChatId, setActiveChatId] = useState<string | null>(
+    savedDna?.activeChatId ?? null
+  );
   const [chatMessages, setChatMessages] = useState<DnaChatMessage[]>([]);
   const [matchMessageText, setMatchMessageText] = useState('');
   const [selectedMatch, setSelectedMatch] = useState<DnaMatchComputation | null>(null);
@@ -96,17 +109,18 @@ export const DnaLabAndChat: React.FC<DnaLabAndChatProps> = ({
   // Dedicated AI Genealogy Assistant Chat
   const [aiMessages, setAiMessages] = useState<
     Array<{ role: 'user' | 'assistant'; text: string; citations?: Array<{ url: string; title?: string }> }>
-  >([
-    {
-      role: 'assistant',
-      text: 'Hello! I am your genetic genealogy & archival assistant. Upload your raw DNA kit or click any match to analyze shared centimorgans (cM), chromosome segments, haplogroups, and research next steps.',
-    },
-  ]);
+  >(
+    savedDna?.aiMessages && savedDna.aiMessages.length > 0
+      ? savedDna.aiMessages
+      : [defaultAiGreeting]
+  );
   const [aiInput, setAiInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
 
   // Branch triangulation link state
-  const [sideFilter, setSideFilter] = useState<'all' | DnaLineSide>('all');
+  const [sideFilter, setSideFilter] = useState<'all' | DnaLineSide>(
+    initialSideFilter || savedDna?.sideFilter || 'all'
+  );
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [linkPersonId, setLinkPersonId] = useState('');
   const [linkMatchName, setLinkMatchName] = useState('');
@@ -115,6 +129,17 @@ export const DnaLabAndChat: React.FC<DnaLabAndChatProps> = ({
   const [linkRelation, setLinkRelation] = useState('');
   const [linkNotes, setLinkNotes] = useState('');
   const [savingLink, setSavingLink] = useState(false);
+
+  useEffect(() => {
+    onSideFilterChange?.(sideFilter);
+  }, [sideFilter, onSideFilterChange]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      updateDnaLocal(userId, { activeChatId, sideFilter, aiMessages });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [userId, activeChatId, sideFilter, aiMessages]);
 
   const personMap = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const sortedPeople = useMemo(

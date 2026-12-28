@@ -34,10 +34,17 @@ import { calculateRelationship } from '../lib/relationshipUtils';
 import { exportPedigreePdf } from '../lib/profilePdf';
 import { ChartViews } from './ChartViews';
 import type { DeepSearchPreset } from '../lib/deepSearch';
+import {
+  getLocalWorkspacePart,
+  updateTreeCanvasLocal,
+  type CanvasViewMode,
+  type ColorMode,
+} from '../lib/workspaceState';
 import type { Citation, Hint, Marriage, Person, Photo } from '../types';
 
 interface TreeCanvasProps {
   treeId: string;
+  userId?: string;
   treeTitle?: string;
   people: Person[];
   marriages: Marriage[];
@@ -45,6 +52,10 @@ interface TreeCanvasProps {
   photos: Photo[];
   hints?: Hint[];
   selectedPersonId: string | null;
+  viewMode?: CanvasViewMode;
+  onViewModeChange?: (mode: CanvasViewMode) => void;
+  colorMode?: ColorMode;
+  onColorModeChange?: (mode: ColorMode) => void;
   canEdit: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -74,9 +85,6 @@ interface PositionedNode {
   gen: number;
 }
 
-type CanvasViewMode = 'tree' | 'pedigree' | 'fan' | 'descendant';
-type ColorMode = 'default' | 'surname' | 'line';
-
 const SURNAME_PALETTE = [
   '#047857', // emerald
   '#0369a1', // sky
@@ -95,6 +103,7 @@ const SIBLING_X_GAP = 264;
 
 export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   treeId,
+  userId,
   treeTitle,
   people,
   marriages,
@@ -102,6 +111,10 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   photos,
   hints = [],
   selectedPersonId,
+  viewMode: controlledViewMode,
+  onViewModeChange,
+  colorMode: controlledColorMode,
+  onColorModeChange,
   canEdit,
   canUndo,
   canRedo,
@@ -122,8 +135,19 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const autoFittedTreeRef = useRef<string>('');
-  const [viewMode, setViewMode] = useState<CanvasViewMode>('tree');
-  const [colorMode, setColorMode] = useState<ColorMode>('default');
+  const restoredCanvasKeyRef = useRef<string>('');
+  const [internalViewMode, setInternalViewMode] = useState<CanvasViewMode>('tree');
+  const [internalColorMode, setInternalColorMode] = useState<ColorMode>('default');
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const colorMode = controlledColorMode ?? internalColorMode;
+  const setViewMode = (mode: CanvasViewMode) => {
+    setInternalViewMode(mode);
+    onViewModeChange?.(mode);
+  };
+  const setColorMode = (mode: ColorMode) => {
+    setInternalColorMode(mode);
+    onColorModeChange?.(mode);
+  };
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [zoom, setZoom] = useState(0.95);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -160,10 +184,49 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
   const [relFromId, setRelFromId] = useState<string>('');
   const [relToId, setRelToId] = useState<string>('');
 
-  // Reset collapsed branches when switching trees
+  // Restore per-user, per-tree canvas state (or reset when switching to a fresh tree)
   useEffect(() => {
-    setCollapsedIds(new Set());
-  }, [treeId]);
+    const restoreKey = `${userId || 'anon'}:${treeId}`;
+    const saved = userId ? getLocalWorkspacePart(userId, 'treeCanvasByTree')?.[treeId] : undefined;
+    if (saved) {
+      setCollapsedIds(new Set(saved.collapsedIds || []));
+      if (typeof saved.zoom === 'number') setZoom(saved.zoom);
+      if (saved.pan) setPan(saved.pan);
+      if (typeof saved.zoom === 'number' && saved.pan) {
+        autoFittedTreeRef.current = `${treeId}:ready`;
+      } else {
+        autoFittedTreeRef.current = '';
+      }
+      setShowRelFinder(Boolean(saved.showRelFinder));
+      if (saved.relFromId) setRelFromId(saved.relFromId);
+      if (saved.relToId) setRelToId(saved.relToId);
+      setSearchQuery(saved.searchQuery || '');
+    } else {
+      setCollapsedIds(new Set());
+      autoFittedTreeRef.current = '';
+      setShowRelFinder(false);
+      setSearchQuery('');
+    }
+    restoredCanvasKeyRef.current = restoreKey;
+  }, [userId, treeId]);
+
+  // Persist per-user, per-tree canvas view state (debounced)
+  useEffect(() => {
+    if (!userId || !treeId) return;
+    if (restoredCanvasKeyRef.current !== `${userId}:${treeId}`) return;
+    const timer = window.setTimeout(() => {
+      updateTreeCanvasLocal(userId, treeId, {
+        zoom,
+        pan,
+        collapsedIds: Array.from(collapsedIds),
+        showRelFinder,
+        relFromId,
+        relToId,
+        searchQuery,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [userId, treeId, zoom, pan, collapsedIds, showRelFinder, relFromId, relToId, searchQuery]);
 
   // Keep relationship endpoints valid
   useEffect(() => {

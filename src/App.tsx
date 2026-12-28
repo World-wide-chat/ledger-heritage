@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  CreditCard,
   Download,
   Globe,
   Loader2,
@@ -54,12 +55,22 @@ import { ParentSuggestionsModal } from './components/ParentSuggestionsModal';
 import { ActivityFeedModal } from './components/ActivityFeedModal';
 import { DeepSearchModal } from './components/DeepSearchModal';
 import { PublicCompliancePages, type PublicDocPage } from './components/PublicCompliancePages';
-import type { DeepSearchPreset } from './lib/deepSearch';
+import type { DeepSearchPreset, SearchCategory } from './lib/deepSearch';
+import {
+  loadLocalWorkspace,
+  sanitizeCloudWorkspaceState,
+  saveLocalWorkspace,
+  type CanvasViewMode,
+  type CloudWorkspaceState,
+  type ColorMode,
+  type InspectorTab,
+} from './lib/workspaceState';
 import { logTreeActivity } from './lib/activityLog';
 import { detectDuplicatePeople } from './lib/duplicateUtils';
 import { analyzeTreeHealth } from './lib/treeHealth';
 import { suggestAllMissingParents } from './lib/parentSuggestions';
 import type { UndoEntry } from './lib/undoManager';
+import type { SubNavCategory } from './components/TimelineGalleryView';
 import type {
   ActivityLogEntry,
   ArchiveSearchLog,
@@ -68,6 +79,7 @@ import type {
   CareerMilestone,
   Citation,
   DnaBranchLink,
+  DnaLineSide,
   EstateRecord,
   FamilyContact,
   FamilyEvent,
@@ -156,8 +168,22 @@ function AppShell() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [importDefaultMode, setImportDefaultMode] = useState<'new-tree' | 'merge-active'>('new-tree');
   const [timelineSubView, setTimelineSubView] = useState<TimelineSubView>('timeline');
+  const [timelineNavCategory, setTimelineNavCategory] = useState<SubNavCategory>('all');
+  const [timelinePersonFilter, setTimelinePersonFilter] = useState<string>('all');
+  const [timelineShowHistorical, setTimelineShowHistorical] = useState<boolean>(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('profile');
+  const [treeViewMode, setTreeViewMode] = useState<CanvasViewMode>('tree');
+  const [treeColorMode, setTreeColorMode] = useState<ColorMode>('default');
+  const [dnaSideFilter, setDnaSideFilter] = useState<'all' | DnaLineSide>('all');
+  const [archiveCategory, setArchiveCategory] = useState<SearchCategory>('all');
+  const [archiveDeepMode, setArchiveDeepMode] = useState<boolean>(true);
   const [archiveInitialQuery, setArchiveInitialQuery] = useState('');
   const [deepSearchPreset, setDeepSearchPreset] = useState<DeepSearchPreset | null>(null);
+  const [workspaceHydratedForUid, setWorkspaceHydratedForUid] = useState<string | null>(null);
+  const workspaceHydratedRef = useRef<string | null>(null);
+  const selectedPersonByTreeRef = useRef<Record<string, string>>({});
+  const lastSyncedCloudJsonRef = useRef<string>('');
+  const latestCloudStateRef = useRef<CloudWorkspaceState | null>(null);
   const [publicPage, setPublicPage] = useState<PublicDocPage | null>(() => {
     if (typeof window === 'undefined') return null;
     const h = window.location.hash.replace(/^#\/?/, '').toLowerCase();
@@ -259,12 +285,150 @@ function AppShell() {
     testConnection();
   }, []);
 
-  // Auth listener & private user profile sync
+  const applyCloudWorkspaceState = useCallback((cloud: CloudWorkspaceState) => {
+    setSection(cloud.section);
+    setActiveTreeId(cloud.activeTreeId || null);
+    setSelectedPersonId(cloud.selectedPersonId || null);
+    if (cloud.activeTreeId && cloud.selectedPersonId) {
+      selectedPersonByTreeRef.current[cloud.activeTreeId] = cloud.selectedPersonId;
+    }
+    setShowProfileModal(cloud.showProfileModal);
+    setInspectorTab(cloud.inspectorTab);
+    setTimelineSubView(cloud.timelineSubView);
+    setTimelineNavCategory(cloud.timelineNavCategory);
+    setTimelinePersonFilter(cloud.timelinePersonFilter);
+    setTimelineShowHistorical(cloud.timelineShowHistorical);
+    setTreeViewMode(cloud.treeViewMode);
+    setTreeColorMode(cloud.treeColorMode);
+    setIsDark(cloud.isDark);
+    setDnaSideFilter(cloud.dnaSideFilter);
+    setArchiveCategory(cloud.archiveCategory);
+    setArchiveDeepMode(cloud.archiveDeepMode);
+  }, []);
+
+  const buildCurrentCloudState = useCallback(
+    (savedAtMs = Date.now()): CloudWorkspaceState => ({
+      section,
+      activeTreeId: activeTreeId || '',
+      selectedPersonId: selectedPersonId || '',
+      showProfileModal,
+      inspectorTab,
+      timelineSubView,
+      timelineNavCategory,
+      timelinePersonFilter,
+      timelineShowHistorical,
+      treeViewMode,
+      treeColorMode,
+      isDark,
+      dnaSideFilter,
+      archiveCategory,
+      archiveDeepMode,
+      savedAtMs,
+    }),
+    [
+      section,
+      activeTreeId,
+      selectedPersonId,
+      showProfileModal,
+      inspectorTab,
+      timelineSubView,
+      timelineNavCategory,
+      timelinePersonFilter,
+      timelineShowHistorical,
+      treeViewMode,
+      treeColorMode,
+      isDark,
+      dnaSideFilter,
+      archiveCategory,
+      archiveDeepMode,
+    ]
+  );
+
+  // Track the last selected person for each tree
   useEffect(() => {
+    if (activeTreeId && selectedPersonId) {
+      selectedPersonByTreeRef.current[activeTreeId] = selectedPersonId;
+    }
+  }, [activeTreeId, selectedPersonId]);
+
+  // Keep latest cloud state in a ref for pagehide / sign-out flushes
+  useEffect(() => {
+    if (!firebaseUser || workspaceHydratedForUid !== firebaseUser.uid) return;
+    latestCloudStateRef.current = buildCurrentCloudState();
+  }, [firebaseUser, workspaceHydratedForUid, buildCurrentCloudState]);
+
+  // Persist workspace state immediately to per-user localStorage and debounced to Firestore
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid || workspaceHydratedForUid !== uid) return;
+
+    const cloud = buildCurrentCloudState(Date.now());
+    const existingLocal = loadLocalWorkspace(uid, isDark);
+    saveLocalWorkspace(uid, {
+      cloud,
+      selectedPersonByTree: { ...selectedPersonByTreeRef.current },
+      treeCanvasByTree: existingLocal?.treeCanvasByTree || {},
+      archiveForm: existingLocal?.archiveForm || {},
+      dna: existingLocal?.dna || {},
+    });
+
+    const comparePayload = { ...cloud, savedAtMs: 0 };
+    const serialized = JSON.stringify(comparePayload);
+    if (serialized === lastSyncedCloudJsonRef.current) return;
+
+    const timer = window.setTimeout(async () => {
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          workspaceState: cloud,
+          updatedAt: serverTimestamp(),
+        });
+        lastSyncedCloudJsonRef.current = serialized;
+      } catch {
+        // Non-blocking (e.g., offline or unverified email)
+      }
+    }, 1400);
+
+    return () => window.clearTimeout(timer);
+  }, [firebaseUser, workspaceHydratedForUid, buildCurrentCloudState, isDark]);
+
+  // Synchronously persist per-user state on tab hide/close/reload
+  useEffect(() => {
+    const flushLocal = () => {
+      const uid = firebaseUser?.uid;
+      if (!uid || workspaceHydratedForUid !== uid || !latestCloudStateRef.current) return;
+      const existingLocal = loadLocalWorkspace(uid, latestCloudStateRef.current.isDark);
+      saveLocalWorkspace(uid, {
+        cloud: { ...latestCloudStateRef.current, savedAtMs: Date.now() },
+        selectedPersonByTree: { ...selectedPersonByTreeRef.current },
+        treeCanvasByTree: existingLocal?.treeCanvasByTree || {},
+        archiveForm: existingLocal?.archiveForm || {},
+        dna: existingLocal?.dna || {},
+      });
+    };
+    window.addEventListener('pagehide', flushLocal);
+    return () => window.removeEventListener('pagehide', flushLocal);
+  }, [firebaseUser, workspaceHydratedForUid]);
+
+  // Auth listener, private user profile sync & workspace restoration
+  useEffect(() => {
+    let active = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
       if (user) {
+        // 1. Immediately restore per-user local snapshot for zero-flicker continuity
+        const fallbackDark = localStorage.getItem('kith-theme') === 'dark';
+        const localSnap = loadLocalWorkspace(user.uid, fallbackDark);
+        if (localSnap) {
+          selectedPersonByTreeRef.current = { ...localSnap.selectedPersonByTree };
+          applyCloudWorkspaceState(localSnap.cloud);
+          lastSyncedCloudJsonRef.current = JSON.stringify({ ...localSnap.cloud, savedAtMs: 0 });
+        } else {
+          selectedPersonByTreeRef.current = {};
+          lastSyncedCloudJsonRef.current = '';
+        }
+
+        // 2. Sync user profile & restore newer cross-device state from Firestore
         try {
           const userRef = doc(db, 'users', user.uid);
           const snap = await getDoc(userRef);
@@ -278,6 +442,22 @@ function AppShell() {
               updatedAt: serverTimestamp(),
             });
           } else {
+            const data = snap.data() as { workspaceState?: unknown };
+            if (active && data.workspaceState) {
+              const cloudSnap = sanitizeCloudWorkspaceState(data.workspaceState, fallbackDark);
+              const localMs = localSnap?.cloud.savedAtMs || 0;
+              if (!localSnap || cloudSnap.savedAtMs > localMs) {
+                applyCloudWorkspaceState(cloudSnap);
+                lastSyncedCloudJsonRef.current = JSON.stringify({ ...cloudSnap, savedAtMs: 0 });
+                saveLocalWorkspace(user.uid, {
+                  cloud: cloudSnap,
+                  selectedPersonByTree: { ...selectedPersonByTreeRef.current },
+                  treeCanvasByTree: localSnap?.treeCanvasByTree || {},
+                  archiveForm: localSnap?.archiveForm || {},
+                  dna: localSnap?.dna || {},
+                });
+              }
+            }
             await updateDoc(userRef, {
               displayName: user.displayName || 'Family Historian',
               email: user.email || '',
@@ -286,16 +466,34 @@ function AppShell() {
             });
           }
         } catch {
-          // Non-blocking if email is not verified
+          // Non-blocking if email is not verified or offline
+        }
+        if (active) {
+          workspaceHydratedRef.current = user.uid;
+          setWorkspaceHydratedForUid(user.uid);
         }
       } else {
+        // Signed out: clear in-memory UI only (never wipe saved per-user state)
+        workspaceHydratedRef.current = null;
+        setWorkspaceHydratedForUid(null);
+        latestCloudStateRef.current = null;
+        lastSyncedCloudJsonRef.current = '';
+        selectedPersonByTreeRef.current = {};
         setTrees([]);
         setConfirmedTreeIds(new Set());
         setActiveTreeId(null);
+        setSelectedPersonId(null);
+        setShowProfileModal(false);
+        setIsCreatingPerson(false);
+        setRelationSeed(null);
+        setSection('home');
       }
     });
-    return unsub;
-  }, []);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [applyCloudWorkspaceState]);
 
   // Subscribe to user's family trees
   useEffect(() => {
@@ -314,11 +512,11 @@ function AppShell() {
           .map((d) => d.data() as FamilyTree);
         setTrees(allList);
         setConfirmedTreeIds(new Set(confirmedList.map((t) => t.id)));
-        if (confirmedList.length > 0) {
+        if (confirmedList.length > 0 && workspaceHydratedRef.current === firebaseUser.uid) {
           setActiveTreeId((prev) =>
             prev && allList.some((t) => t.id === prev) ? prev : confirmedList[0].id
           );
-        } else if (allList.length === 0) {
+        } else if (allList.length === 0 && workspaceHydratedRef.current === firebaseUser.uid) {
           setActiveTreeId(null);
         }
       },
@@ -326,6 +524,25 @@ function AppShell() {
     );
     return unsub;
   }, [authReady, firebaseUser]);
+
+  // Once workspace state is hydrated, ensure a valid default tree/person is selected if none was saved
+  useEffect(() => {
+    if (!firebaseUser || workspaceHydratedForUid !== firebaseUser.uid) return;
+    if (trees.length > 0) {
+      const confirmed = trees.filter((t) => confirmedTreeIds.has(t.id));
+      if (confirmed.length > 0) {
+        setActiveTreeId((prev) => (prev && trees.some((t) => t.id === prev) ? prev : confirmed[0].id));
+      }
+    }
+    if (activeTreeId && people.length > 0) {
+      setSelectedPersonId((prev) => {
+        if (prev && people.some((p) => p.id === prev)) return prev;
+        const remembered = selectedPersonByTreeRef.current[activeTreeId];
+        if (remembered && people.some((p) => p.id === remembered)) return remembered;
+        return people[0].id;
+      });
+    }
+  }, [firebaseUser, workspaceHydratedForUid, trees, confirmedTreeIds, activeTreeId, people]);
 
   const isActiveTreeConfirmed = Boolean(activeTreeId && confirmedTreeIds.has(activeTreeId));
 
@@ -369,8 +586,13 @@ function AppShell() {
       (snap) => {
         const list = snap.docs.map((d) => d.data() as Person);
         setPeople(list);
-        if (list.length > 0) {
-          setSelectedPersonId((prev) => (prev && list.some((p) => p.id === prev) ? prev : list[0].id));
+        if (list.length > 0 && workspaceHydratedRef.current === firebaseUser.uid) {
+          setSelectedPersonId((prev) => {
+            if (prev && list.some((p) => p.id === prev)) return prev;
+            const remembered = selectedPersonByTreeRef.current[activeTreeId];
+            if (remembered && list.some((p) => p.id === remembered)) return remembered;
+            return list[0].id;
+          });
         }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `trees/${activeTreeId}/people`)
@@ -758,12 +980,72 @@ function AppShell() {
   };
 
   const handleSignOut = async () => {
+    const uid = firebaseUser?.uid;
+    if (uid && workspaceHydratedForUid === uid) {
+      const cloud = buildCurrentCloudState(Date.now());
+      const existingLocal = loadLocalWorkspace(uid, isDark);
+      saveLocalWorkspace(uid, {
+        cloud,
+        selectedPersonByTree: { ...selectedPersonByTreeRef.current },
+        treeCanvasByTree: existingLocal?.treeCanvasByTree || {},
+        archiveForm: existingLocal?.archiveForm || {},
+        dna: existingLocal?.dna || {},
+      });
+      try {
+        await Promise.race([
+          updateDoc(doc(db, 'users', uid), {
+            workspaceState: cloud,
+            updatedAt: serverTimestamp(),
+          }),
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      } catch {
+        // Non-blocking on sign-out
+      }
+    }
     await signOut(auth);
-    setShowProfileModal(false);
-    setIsCreatingPerson(false);
-    setRelationSeed(null);
-    setSection('home');
   };
+
+  const handleTimelineStateChange = useCallback(
+    (st: {
+      subView: TimelineSubView;
+      navCategory: SubNavCategory;
+      personFilter: string;
+      showHistorical: boolean;
+    }) => {
+      setTimelineSubView((prev) => (prev === st.subView ? prev : st.subView));
+      setTimelineNavCategory((prev) => (prev === st.navCategory ? prev : st.navCategory));
+      setTimelinePersonFilter((prev) => (prev === st.personFilter ? prev : st.personFilter));
+      setTimelineShowHistorical((prev) =>
+        prev === st.showHistorical ? prev : st.showHistorical
+      );
+    },
+    []
+  );
+
+  const handleDnaSideFilterChange = useCallback((side: 'all' | DnaLineSide) => {
+    setDnaSideFilter((prev) => (prev === side ? prev : side));
+  }, []);
+
+  const handleArchiveFilterChange = useCallback(
+    (f: { category: SearchCategory; deepMode: boolean }) => {
+      setArchiveCategory((prev) => (prev === f.category ? prev : f.category));
+      setArchiveDeepMode((prev) => (prev === f.deepMode ? prev : f.deepMode));
+    },
+    []
+  );
+
+  const handleGoToPayment = useCallback(() => {
+    clearPublicPage();
+    setShowProfileModal(false);
+    setSection('home');
+    window.setTimeout(() => {
+      const el = document.getElementById('front-page-payment');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 80);
+  }, []);
 
   const userSummary = firebaseUser
     ? {
@@ -891,7 +1173,9 @@ function AppShell() {
               <select
                 value={activeTree.id}
                 onChange={(e) => {
-                  setActiveTreeId(e.target.value);
+                  const nextId = e.target.value;
+                  setActiveTreeId(nextId);
+                  setSelectedPersonId(selectedPersonByTreeRef.current[nextId] || null);
                   setShowProfileModal(false);
                   setIsCreatingPerson(false);
                   setRelationSeed(null);
@@ -933,6 +1217,14 @@ function AppShell() {
               >
                 <Download className="w-3.5 h-3.5" />
                 GEDCOM / PDF
+              </button>
+              <button
+                type="button"
+                onClick={handleGoToPayment}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 text-zinc-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                Payment
               </button>
               <button
                 type="button"
@@ -978,7 +1270,10 @@ function AppShell() {
             onToggleTheme={() => setIsDark((d) => !d)}
             onSignIn={handleSignIn}
             onSignOut={handleSignOut}
-            onSelectTree={(id) => setActiveTreeId(id)}
+            onSelectTree={(id) => {
+              setActiveTreeId(id);
+              setSelectedPersonId(selectedPersonByTreeRef.current[id] || null);
+            }}
             onEnterTree={(personId) => {
               if (personId) {
                 setSelectedPersonId(personId);
@@ -1032,6 +1327,7 @@ function AppShell() {
             <div className="w-full h-[calc(100vh-210px)] min-h-[560px] max-h-[820px]">
               <TreeCanvas
                 treeId={activeTree.id}
+                userId={firebaseUser.uid}
                 treeTitle={activeTree.title}
                 people={people}
                 marriages={marriages}
@@ -1039,6 +1335,10 @@ function AppShell() {
                 photos={photos}
                 hints={hints}
                 selectedPersonId={selectedPersonId}
+                viewMode={treeViewMode}
+                onViewModeChange={setTreeViewMode}
+                colorMode={treeColorMode}
+                onColorModeChange={setTreeColorMode}
                 canEdit={canEdit}
                 canUndo={undoStack.length > 0}
                 canRedo={redoStack.length > 0}
@@ -1139,6 +1439,8 @@ function AppShell() {
                     onRecordUndo={handleRecordUndo}
                     onLogActivity={handleLogActivity}
                     onOpenDeepSearch={(preset) => setDeepSearchPreset(preset)}
+                    initialTab={inspectorTab}
+                    onTabChange={setInspectorTab}
                   />
                 </div>
               </div>
@@ -1196,6 +1498,10 @@ function AppShell() {
             landmarks={landmarks}
             canEdit={canEdit}
             initialSubView={timelineSubView}
+            initialNavCategory={timelineNavCategory}
+            initialPersonFilter={timelinePersonFilter}
+            initialShowHistorical={timelineShowHistorical}
+            onStateChange={handleTimelineStateChange}
             onSelectPersonInTree={(id) => {
               setSelectedPersonId(id);
               setShowProfileModal(true);
@@ -1214,6 +1520,8 @@ function AppShell() {
             treeId={activeTree?.id || null}
             dnaLinks={dnaLinks}
             canEdit={canEdit}
+            initialSideFilter={dnaSideFilter}
+            onSideFilterChange={handleDnaSideFilterChange}
             onLogActivity={handleLogActivity}
             onSelectPersonInTree={(id) => {
               setSelectedPersonId(id);
@@ -1230,6 +1538,9 @@ function AppShell() {
             people={people}
             canEdit={canEdit}
             initialQuery={archiveInitialQuery}
+            initialCategory={archiveCategory}
+            initialDeepMode={archiveDeepMode}
+            onFilterChange={handleArchiveFilterChange}
             onClearInitialQuery={() => setArchiveInitialQuery('')}
             onImportedPerson={(id) => {
               setSelectedPersonId(id);
@@ -1420,7 +1731,7 @@ function AppShell() {
               Heritage Ledger
             </button>
             <p className="max-w-md leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Private collaborative family history, source-first archival research, oral history preservation, and GEDCOM-compatible publishing built for long-term family stewardship.
+              Publicly accessible collaborative family history open for anyone to sign up—featuring source-first archival research, oral history preservation, and GEDCOM-compatible publishing built for long-term family stewardship.
             </p>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
               © 2026 Heritage Ledger · Support: donaldridley41@gmail.com
@@ -1472,6 +1783,15 @@ function AppShell() {
                   className="hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                 >
                   Open Web Archives
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={handleGoToPayment}
+                  className="hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                >
+                  Support &amp; Payment
                 </button>
               </li>
             </ul>

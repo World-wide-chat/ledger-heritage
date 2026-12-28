@@ -198,6 +198,15 @@ interface TimelineGalleryViewProps {
   landmarks?: FamilyLandmark[];
   canEdit: boolean;
   initialSubView?: TimelineSubView;
+  initialNavCategory?: SubNavCategory;
+  initialPersonFilter?: string;
+  initialShowHistorical?: boolean;
+  onStateChange?: (state: {
+    subView: TimelineSubView;
+    navCategory: SubNavCategory;
+    personFilter: string;
+    showHistorical: boolean;
+  }) => void;
   onSelectPersonInTree: (personId: string) => void;
   onLogActivity?: (action: string, summary: string, personId?: string) => void;
   onOpenDeepSearch?: (preset: DeepSearchPreset) => void;
@@ -244,14 +253,19 @@ export const TimelineGalleryView: React.FC<TimelineGalleryViewProps> = ({
   landmarks = [],
   canEdit,
   initialSubView,
+  initialNavCategory,
+  initialPersonFilter,
+  initialShowHistorical,
+  onStateChange,
   onSelectPersonInTree,
   onLogActivity,
   onOpenDeepSearch,
 }) => {
   const [subView, setSubView] = useState<TimelineSubView>(initialSubView || 'timeline');
-  const [navCategory, setNavCategory] = useState<SubNavCategory>('all');
-  const [personFilter, setPersonFilter] = useState<string>('all');
-  const [showHistorical, setShowHistorical] = useState(true);
+  const [navCategory, setNavCategory] = useState<SubNavCategory>(initialNavCategory || 'all');
+  const [personFilter, setPersonFilter] = useState<string>(initialPersonFilter || 'all');
+  const [showHistorical, setShowHistorical] = useState<boolean>(initialShowHistorical ?? true);
+  const lastInitialSubViewRef = useRef<TimelineSubView | undefined>(initialSubView);
 
   const allTabs = useMemo(() => [
     { id: 'timeline' as const, label: 'Timeline', category: 'life' as const, icon: Calendar },
@@ -307,7 +321,8 @@ export const TimelineGalleryView: React.FC<TimelineGalleryViewProps> = ({
   }, [allTabs, navCategory]);
 
   useEffect(() => {
-    if (initialSubView) {
+    if (initialSubView && initialSubView !== lastInitialSubViewRef.current) {
+      lastInitialSubViewRef.current = initialSubView;
       setSubView(initialSubView);
       const match = allTabs.find((t) => t.id === initialSubView);
       if (match && navCategory !== 'all' && match.category !== navCategory) {
@@ -315,6 +330,10 @@ export const TimelineGalleryView: React.FC<TimelineGalleryViewProps> = ({
       }
     }
   }, [initialSubView, allTabs, navCategory]);
+
+  useEffect(() => {
+    onStateChange?.({ subView, navCategory, personFilter, showHistorical });
+  }, [subView, navCategory, personFilter, showHistorical, onStateChange]);
 
   // Photo Upload Modal state
   const [showPhotoModal, setShowPhotoModal] = useState(false);

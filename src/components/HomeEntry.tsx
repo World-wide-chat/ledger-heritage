@@ -208,7 +208,7 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4">
               <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                Collaborative Genealogy · Source-First Research · Private Archives
+                Public Platform · Collaborative Genealogy · Source-First Research
               </p>
               <button
                 type="button"
@@ -226,7 +226,7 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
             </h1>
 
             <p className="text-base text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-2xl">
-              Heritage Ledger is a private, source-centric workspace for building collaborative multi-generational trees, safeguarding living-person privacy, recording oral histories, publishing keepsake PDFs, and searching six open historical archives.
+              Heritage Ledger is a publicly accessible, source-centric web app open for anyone to sign up—built for creating collaborative multi-generational trees, safeguarding living-person privacy, recording oral histories, publishing keepsake PDFs, and searching six open historical archives.
             </p>
           </div>
 
@@ -406,10 +406,10 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
         </div>
         <div className="space-y-1">
           <p className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">
-            Private by Default
+            Open to Everyone
           </p>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            Invite-only family trees with Owner, Editor, and Viewer roles plus living-person safeguards.
+            Anyone can sign up for free, with Owner, Editor, and Viewer roles plus living-person safeguards.
           </p>
         </div>
         <div className="space-y-1">
@@ -419,6 +419,50 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
           <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
             Delegated sign-in with TLS encryption and zero plaintext password storage.
           </p>
+        </div>
+      </section>
+
+      {/* Front Page PayPal Checkout */}
+      <section
+        id="front-page-payment"
+        className="scroll-mt-24 border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-6"
+      >
+        <div className="space-y-1 text-center sm:text-left">
+          <h2 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">
+            Support Heritage Ledger
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md leading-relaxed">
+            Checkout securely with PayPal, debit, or credit card to support ongoing development and hosting.
+          </p>
+        </div>
+
+        <div className="shrink-0">
+          <form
+            action="https://www.sandbox.paypal.com/ncp/payment/PVC2AXZM8GUX6"
+            method="post"
+            target="_blank"
+            className="inline-grid justify-items-center content-start gap-2"
+          >
+            <input
+              type="submit"
+              value="Buy Now"
+              className="pp-PVC2AXZM8GUX6 text-center border-0 rounded min-w-[11.625rem] px-8 h-[2.625rem] font-bold bg-[#FFD140] hover:bg-[#f5c733] text-black font-sans text-base leading-5 cursor-pointer transition-colors"
+            />
+            <img
+              src="https://www.paypalobjects.com/images/Debit_Credit_APM.svg"
+              alt="cards"
+              referrerPolicy="no-referrer"
+            />
+            <section className="text-xs text-zinc-600 dark:text-zinc-400 flex items-center gap-1">
+              <span>Powered by</span>
+              <img
+                src="https://www.paypalobjects.com/paypal-ui/logos/svg/paypal-wordmark-color.svg"
+                alt="paypal"
+                referrerPolicy="no-referrer"
+                className="h-3.5 inline-block align-middle"
+              />
+            </section>
+          </form>
         </div>
       </section>
 
@@ -764,13 +808,13 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-center space-y-4 py-2 order-2 lg:order-1">
             <p className="text-xs font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-              02 · Private Chronicles &amp; Heirlooms
+              02 · Family Chronicles &amp; Heirlooms
             </p>
             <h3 className="text-2xl font-serif font-medium text-zinc-900 dark:text-zinc-100">
               Preserve the Stories, Voices &amp; Keepsakes Behind the Dates
             </h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-xl">
-              Dates alone do not tell a family’s story. Heritage Ledger gives invited relatives a quiet home to upload tagged photographs, record oral history interviews, archive family recipes and heirlooms, document immigration voyages, and print archival PDF keepsakes for future generations.
+              Dates alone do not tell a family’s story. Heritage Ledger gives everyone a dedicated home to upload tagged photographs, record oral history interviews, archive family recipes and heirlooms, document immigration voyages, and print archival PDF keepsakes for future generations.
             </p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               Includes Oral History Studio · Family Recipe Book · Time Capsule Letters · Interactive Migration Map
@@ -803,7 +847,7 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
               Living-Person Privacy
             </h3>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-              Trees are private and invite-only by default. Access controls enforced by server-side security rules distinguish Owners, Editors, and Viewers, with living profiles excluded from public queries.
+              Anyone can sign up and create their own family trees. Within the platform, server-side security rules enforce Owner, Editor, and Viewer permissions on each tree, and living profiles are excluded from public archive queries.
             </p>
           </div>
           <div className="space-y-2">
@@ -829,7 +873,7 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
               Built to Complement Global Family History Archives
             </h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed max-w-2xl">
-              Heritage Ledger complements shared public trees by focusing on private family storytelling, keepsake publishing, and verified citation stewardship—following OAuth 2.0 security best practices, clear user-controlled data policies, and strict respect for third-party archival terms.
+              Heritage Ledger is open for anyone to join and complements shared public trees by focusing on dedicated family storytelling, keepsake publishing, and verified citation stewardship—following OAuth 2.0 security best practices, clear user-controlled data policies, and strict respect for third-party archival terms.
             </p>
           </div>
 

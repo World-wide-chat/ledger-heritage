@@ -109,6 +109,10 @@ interface PersonInspectorProps {
   onRecordUndo?: (entry: UndoEntry) => void;
   onLogActivity?: (action: string, summary: string, personId?: string) => void;
   onOpenDeepSearch?: (preset: DeepSearchPreset) => void;
+  initialTab?: 'profile' | 'family' | 'sources' | 'photos' | 'audio' | 'tasks' | 'notes' | 'hints';
+  onTabChange?: (
+    tab: 'profile' | 'family' | 'sources' | 'photos' | 'audio' | 'tasks' | 'notes' | 'hints'
+  ) => void;
 }
 
 function makeDocId(prefix: string): string {
@@ -167,10 +171,12 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
   onRecordUndo,
   onLogActivity,
   onOpenDeepSearch,
+  initialTab = 'profile',
+  onTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<
     'profile' | 'family' | 'sources' | 'photos' | 'audio' | 'tasks' | 'notes' | 'hints'
-  >('profile');
+  >(isCreatingNew ? 'profile' : initialTab);
   const [saving, setSaving] = useState(false);
   const [linkingFamily, setLinkingFamily] = useState<string | null>(null);
   const [confirmDeletePerson, setConfirmDeletePerson] = useState(false);
@@ -1638,6 +1644,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
               type="button"
               onClick={() => {
                 setActiveTab(tab.id);
+                onTabChange?.(tab.id);
                 setErrorMsg(null);
                 setStatusMsg(null);
               }}

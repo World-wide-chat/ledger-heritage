@@ -142,7 +142,7 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
                 How Heritage Ledger Complements the Shared Family Tree
               </h2>
               <p className="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
-                Heritage Ledger is not a replacement for the global shared family tree. It serves as a private, source-first family chronicle studio where relatives organize oral histories, heirloom photographs, recipes, military rolls, estate transcripts, and print-ready PDF keepsakes—with strict living-person privacy controls and standards-based GEDCOM portability.
+                Heritage Ledger is a public web application open for anyone to sign up—designed to complement, not replace, the global shared family tree. It serves as a source-first family chronicle studio where members create dedicated trees and organize oral histories, heirloom photographs, recipes, military rolls, estate transcripts, and print-ready PDF keepsakes with strong living-person privacy controls and standards-based GEDCOM portability.
               </p>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Note: Heritage Ledger is not yet certified by FamilySearch and does not display the official FamilySearch Compatible logo. Certification marks are reserved strictly for approved Solutions Gallery applications.
@@ -293,7 +293,7 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
               1. Independent Data Controller Statement
             </h2>
             <p>
-              Heritage Ledger operates as an independent data controller for all information created, uploaded, or managed inside Heritage Ledger. If you later connect an authorized third-party genealogy service (such as FamilySearch), data retrieved from that service is handled strictly in accordance with this Privacy Policy and that service’s data transfer terms.
+              Heritage Ledger is a publicly accessible web application open to anyone to sign up and operates as an independent data controller for all information created, uploaded, or managed inside Heritage Ledger. If you later connect an authorized third-party genealogy service (such as FamilySearch), data retrieved from that service is handled strictly in accordance with this Privacy Policy and that service’s data transfer terms.
             </p>
           </section>
 
@@ -319,10 +319,10 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
 
           <section className="space-y-2 pt-6 border-t border-zinc-200 dark:border-zinc-800">
             <h2 className="text-xl font-serif font-medium text-zinc-900 dark:text-zinc-100">
-              3. Living-Person Privacy Safeguards
+              3. Public Signup, Account Controls &amp; Living-Person Safeguards
             </h2>
             <p>
-              Every family tree created in Heritage Ledger is private by default and accessible solely to authenticated members explicitly invited by the tree owner. Profiles marked as living are restricted inside collaborative trees and excluded from public archive search submissions to protect living relatives’ personal privacy.
+              Heritage Ledger is open to the public—anyone can create an account and start building family trees, researching open historical archives, and inviting relatives to collaborate. Within this public platform, each tree owner controls who can view or edit their specific tree (Owner, Editor, or Viewer roles), and profiles marked as living are restricted to authorized tree members and excluded from public archive search submissions to protect living relatives’ personal privacy.
             </p>
           </section>
 
@@ -362,7 +362,7 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
               <h2 className="text-xl font-serif font-medium">1. Acceptance &amp; Purpose</h2>
             </div>
             <p>
-              By accessing or using Heritage Ledger, you agree to these Terms of Service and our Privacy Policy. Heritage Ledger provides collaborative tools for documenting family history, historical citations, photographs, oral histories, and genetic match communication.
+              By accessing or using Heritage Ledger, you agree to these Terms of Service and our Privacy Policy. Heritage Ledger is a public web application open to anyone to sign up, providing collaborative tools for documenting family history, historical citations, photographs, oral histories, and genetic match communication.
             </p>
           </section>
 

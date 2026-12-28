@@ -84,14 +84,43 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Helpers ---
+    function isValidWorkspaceState(ws) {
+      return ws is map
+        && ws.keys().size() <= 16
+        && ws.keys().hasOnly([
+          'section', 'activeTreeId', 'selectedPersonId', 'showProfileModal',
+          'inspectorTab', 'timelineSubView', 'timelineNavCategory',
+          'timelinePersonFilter', 'timelineShowHistorical',
+          'treeViewMode', 'treeColorMode', 'isDark',
+          'dnaSideFilter', 'archiveCategory', 'archiveDeepMode', 'savedAtMs'
+        ])
+        && (!('section' in ws) || ws.section in ['home', 'tree', 'timeline', 'dna', 'archives'])
+        && (!('activeTreeId' in ws) || isBoundedString(ws.activeTreeId, 0, 128))
+        && (!('selectedPersonId' in ws) || isBoundedString(ws.selectedPersonId, 0, 128))
+        && (!('showProfileModal' in ws) || ws.showProfileModal is bool)
+        && (!('inspectorTab' in ws) || ws.inspectorTab in ['profile', 'family', 'sources', 'photos', 'audio', 'tasks', 'notes', 'hints'])
+        && (!('timelineSubView' in ws) || isBoundedString(ws.timelineSubView, 0, 40))
+        && (!('timelineNavCategory' in ws) || ws.timelineNavCategory in ['all', 'life', 'records', 'lineage', 'keepsakes', 'planning'])
+        && (!('timelinePersonFilter' in ws) || isBoundedString(ws.timelinePersonFilter, 0, 128))
+        && (!('timelineShowHistorical' in ws) || ws.timelineShowHistorical is bool)
+        && (!('treeViewMode' in ws) || ws.treeViewMode in ['tree', 'pedigree', 'fan', 'descendant'])
+        && (!('treeColorMode' in ws) || ws.treeColorMode in ['default', 'surname', 'line'])
+        && (!('isDark' in ws) || ws.isDark is bool)
+        && (!('dnaSideFilter' in ws) || ws.dnaSideFilter in ['all', 'paternal', 'maternal', 'both', 'unknown'])
+        && (!('archiveCategory' in ws) || isBoundedString(ws.archiveCategory, 0, 40))
+        && (!('archiveDeepMode' in ws) || ws.archiveDeepMode is bool)
+        && (!('savedAtMs' in ws) || (ws.savedAtMs is number && ws.savedAtMs >= 0));
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'workspaceState', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isBoundedString(data.displayName, 1, 120)
         && isBoundedString(data.email, 3, 180)
         && (!('photoUrl' in data) || isBoundedString(data.photoUrl, 0, 500))
+        && (!('workspaceState' in data) || isValidWorkspaceState(data.workspaceState))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -698,7 +727,12 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+        && (
+          // Action: Profile identity sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt'])
+          // Action: Workspace restoration state sync
+          || incoming().diff(existing()).affectedKeys().hasOnly(['workspaceState', 'updatedAt'])
+        );
       allow delete: if false;
     }
 
