@@ -2750,6 +2750,92 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: proxy ancestry via GET /platform/tree/ancestry
+  app.get('/api/familysearch/tree/ancestry', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const person = typeof req.query['person'] === 'string' ? req.query['person'].trim() : '';
+    const generationsRaw = Number(req.query['generations'] || 4);
+    const generations = Number.isFinite(generationsRaw)
+      ? Math.max(1, Math.min(8, Math.round(generationsRaw)))
+      : 4;
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      let targetPerson = person;
+      if (!targetPerson) {
+        const resolved = await resolveCurrentTreePersonId(apiBase, session.accessToken);
+        if (resolved.unauthorized) {
+          deleteFamilySearchSession(sid);
+          res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+          return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+        }
+        targetPerson = resolved.personId;
+      }
+
+      const queryParams = new URLSearchParams();
+      if (targetPerson) queryParams.set('person', targetPerson);
+      queryParams.set('generations', String(generations));
+
+      const ancResp = await fetch(
+        `${apiBase}/platform/tree/ancestry?${queryParams.toString()}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (ancResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (ancResp.status === 404 || ancResp.status === 410) {
+        return res.status(ancResp.status).json({
+          error: 'Ancestry data was not found.',
+        });
+      }
+      if (!ancResp.ok) {
+        return res.status(ancResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch ancestry lookup returned HTTP ${ancResp.status}.`,
+        });
+      }
+
+      const rawText = await ancResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            persons?: unknown[];
+            relationships?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        person: targetPerson,
+        generations,
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch ancestry graph.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
