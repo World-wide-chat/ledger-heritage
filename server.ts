@@ -2649,6 +2649,107 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Write API: publish or unpublish person via POST /platform/tree/persons/:pid/published?published=true|false
+  app.post('/api/familysearch/persons/:pid/published', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const rawPublished = typeof req.query['published'] === 'string' ? req.query['published'] : 'true';
+    const isPublished = rawPublished.toLowerCase() !== 'false';
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': 'application/x-fs-v1+json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const pubResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/published?published=${isPublished}`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (pubResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (pubResp.status === 404 || pubResp.status === 410) {
+        return res.status(pubResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await pubResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!pubResp.ok) {
+        return res.status(pubResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person published status update returned HTTP ${pubResp.status}.`,
+        });
+      }
+
+      const location = pubResp.headers.get('location') || '';
+      return res.status(pubResp.status === 204 ? 200 : pubResp.status).json({
+        ok: true,
+        personId: pid,
+        published: isPublished,
+        location,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update FamilySearch person published status.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
