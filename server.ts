@@ -3890,6 +3890,104 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Write API: order parents in child-and-parents relationship via POST /platform/tree/child-and-parents-relationships/:caprid/parents/order
+  app.post('/api/familysearch/child-and-parents-relationships/:caprid/parents/order', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const caprid = String(req.params['caprid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(caprid) || caprid.includes('..') || caprid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': 'application/x-fs-v1+json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const orderResp = await fetch(
+        `${apiBase}/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/parents/order`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (orderResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (orderResp.status === 404 || orderResp.status === 410) {
+        return res.status(orderResp.status).json({
+          error: `Child-and-parents relationship ${caprid} was not found.`,
+        });
+      }
+
+      const rawText = await orderResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!orderResp.ok) {
+        return res.status(orderResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch parents order update returned HTTP ${orderResp.status}.`,
+        });
+      }
+
+      const location = orderResp.headers.get('location') || '';
+      return res.status(orderResp.status === 204 ? 200 : orderResp.status).json({
+        ok: true,
+        childAndParentsRelationshipId: caprid,
+        location,
+        updated: true,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to order parents in FamilySearch child-and-parents relationship.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
