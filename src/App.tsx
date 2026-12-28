@@ -1274,6 +1274,7 @@ function AppShell() {
             authReady={authReady}
             trees={trees}
             activeTree={activeTree}
+            canEditActiveTree={canEdit}
             people={people}
             marriages={marriages}
             isDark={isDark}
@@ -1296,6 +1297,12 @@ function AppShell() {
             onOpenImport={() => {
               setImportDefaultMode('new-tree');
               setShowImportModal(true);
+            }}
+            onImportedTree={(treeId) => {
+              setActiveTreeId(treeId);
+              setSelectedPersonId(null);
+              setShowProfileModal(false);
+              setSection('tree');
             }}
             onOpenArchiveSearch={(q) => {
               setArchiveInitialQuery(q || '');
@@ -1545,6 +1552,8 @@ function AppShell() {
           <RecordSearchAndHints
             treeId={activeTree.id}
             userId={firebaseUser.uid}
+            userName={firebaseUser.displayName || 'Family Historian'}
+            activeTree={activeTree}
             people={people}
             canEdit={canEdit}
             initialQuery={archiveInitialQuery}
@@ -1555,6 +1564,12 @@ function AppShell() {
             onImportedPerson={(id) => {
               setSelectedPersonId(id);
               setShowProfileModal(true);
+              setSection('tree');
+            }}
+            onImportedTree={(treeId) => {
+              setActiveTreeId(treeId);
+              setSelectedPersonId(null);
+              setShowProfileModal(false);
               setSection('tree');
             }}
           />

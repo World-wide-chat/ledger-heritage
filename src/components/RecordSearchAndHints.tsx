@@ -28,14 +28,18 @@ import {
   type SearchCategory,
 } from '../lib/deepSearch';
 import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
-import { MAX_LENGTHS, type Person, type WebRecordCandidate } from '../types';
+import { FamilySearchConnectCard } from './FamilySearchConnectCard';
+import { MAX_LENGTHS, type FamilyTree, type Person, type WebRecordCandidate } from '../types';
 
 interface RecordSearchAndHintsProps {
   treeId: string;
   userId: string;
+  userName?: string;
+  activeTree?: FamilyTree | null;
   people: Person[];
   canEdit: boolean;
   onImportedPerson: (personId: string) => void;
+  onImportedTree?: (treeId: string) => void;
   initialQuery?: string;
   initialDeepMode?: boolean;
   initialCategory?: SearchCategory;
@@ -46,9 +50,12 @@ interface RecordSearchAndHintsProps {
 export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   treeId,
   userId,
+  userName = 'Family Historian',
+  activeTree,
   people,
   canEdit,
   onImportedPerson,
+  onImportedTree,
   initialQuery,
   initialDeepMode = true,
   initialCategory = 'all',
@@ -776,6 +783,14 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
           </ul>
         </div>
       )}
+
+      <FamilySearchConnectCard
+        compact
+        firebaseUser={{ uid: userId, displayName: userName }}
+        activeTree={activeTree}
+        canEditActiveTree={canEdit}
+        onImportedTree={onImportedTree ? (importedTreeId) => onImportedTree(importedTreeId) : undefined}
+      />
     </div>
   );
 };

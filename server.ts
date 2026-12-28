@@ -543,11 +543,14 @@ export function createApp(options: { workerMode?: boolean } = {}) {
       client_id: clientId,
       redirect_uri: getFamilySearchRedirectUri(options.workerMode),
       response_type: 'code',
-      scope: process.env['FAMILYSEARCH_SCOPE']?.trim() || 'openid profile email',
       state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
     });
+    const customScope = process.env['FAMILYSEARCH_SCOPE']?.trim();
+    if (customScope) {
+      params.set('scope', customScope);
+    }
 
     return res.json({
       url: `${getFamilySearchAuthUrl()}?${params.toString()}`,
@@ -621,7 +624,7 @@ export function createApp(options: { workerMode?: boolean } = {}) {
             Accept: 'application/json',
             'Content-Type': 'application/x-www-form-urlencoded',
           },
-          body: tokenBody,
+          body: tokenBody.toString(),
           signal: AbortSignal.timeout(12000),
         });
 
