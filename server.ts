@@ -3408,6 +3408,104 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Write API: declare/mark a person as not-a-match via POST /platform/tree/persons/:pid/not-a-match
+  app.post('/api/familysearch/persons/:pid/not-a-match', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': 'application/x-gedcomx-v1+json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const postResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/not-a-match`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (postResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (postResp.status === 404 || postResp.status === 410) {
+        return res.status(postResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await postResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!postResp.ok) {
+        return res.status(postResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch not-a-match update returned HTTP ${postResp.status}.`,
+        });
+      }
+
+      const location = postResp.headers.get('location') || '';
+      return res.status(postResp.status === 204 ? 200 : postResp.status).json({
+        ok: true,
+        personId: pid,
+        location,
+        markedNotAMatch: true,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update FamilySearch person not-a-match status.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
