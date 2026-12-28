@@ -1,5 +1,26 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
+import {
+  FAMILYSEARCH_CALLBACK_PATH,
+  FAMILYSEARCH_SESSION_COOKIE_NAME,
+  FAMILYSEARCH_STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteFamilySearchSession,
+  getFamilySearchApiBase,
+  getFamilySearchAuthUrl,
+  getFamilySearchEnvironment,
+  getFamilySearchRedirectUri,
+  getFamilySearchSession,
+  getFamilySearchTokenUrl,
+  isAllowedRequestOrigin,
+  parseCookies,
+  renderOAuthCallbackHtml,
+  saveFamilySearchSession,
+  updateFamilySearchSessionUser,
+  type FamilySearchUserSummary,
+} from './server/oauthHelpers';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -477,15 +498,436 @@ function workerJsonParser(req: express.Request, res: express.Response, next: exp
 
 export function createApp(options: { workerMode?: boolean } = {}) {
   const app = express();
+  app.set('trust proxy', 1);
   if (options.workerMode) {
     app.use(workerJsonParser);
   } else {
     app.use(express.json({ limit: '2mb' }));
   }
 
+  const fsSessionCookieBase = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+
+  const fsStateCookieBase = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: FAMILYSEARCH_CALLBACK_PATH,
+  };
+
   // Health endpoint
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  // FamilySearch OAuth 2.0: return authorization URL with CSRF state + PKCE + browser-bound nonce cookie
+  app.get('/api/familysearch/auth/url', (_req, res) => {
+    const clientId = process.env['FAMILYSEARCH_CLIENT_ID']?.trim();
+    if (!clientId) {
+      return res.status(500).json({
+        error: 'FAMILYSEARCH_CLIENT_ID is not configured in Settings > Secrets.',
+      });
+    }
+
+    const { state, nonce, codeChallenge } = createOAuthState();
+    res.cookie(FAMILYSEARCH_STATE_COOKIE_NAME, nonce, {
+      ...fsStateCookieBase,
+      maxAge: 10 * 60 * 1000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getFamilySearchRedirectUri(options.workerMode),
+      response_type: 'code',
+      scope: process.env['FAMILYSEARCH_SCOPE']?.trim() || 'openid profile email',
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+    });
+
+    return res.json({
+      url: `${getFamilySearchAuthUrl()}?${params.toString()}`,
+    });
+  });
+
+  // FamilySearch OAuth 2.0 callback - register both with and without trailing slash
+  app.get(
+    [FAMILYSEARCH_CALLBACK_PATH, `${FAMILYSEARCH_CALLBACK_PATH}/`],
+    async (req, res) => {
+      const error =
+        typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+      const errorDescription =
+        typeof req.query['error_description'] === 'string'
+          ? req.query['error_description']
+          : undefined;
+      const code =
+        typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+      const state =
+        typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+      const cookies = parseCookies(req.headers.cookie);
+      const stateNonce = cookies[FAMILYSEARCH_STATE_COOKIE_NAME];
+
+      res.clearCookie(FAMILYSEARCH_STATE_COOKIE_NAME, fsStateCookieBase);
+
+      if (error) {
+        const msg =
+          error === 'access_denied'
+            ? 'FamilySearch sign-in was cancelled.'
+            : errorDescription || error;
+        return res.status(400).type('html').send(renderOAuthCallbackHtml(false, msg));
+      }
+
+      const stateCheck = consumeOAuthState(state, stateNonce);
+      if (!code || !stateCheck.valid) {
+        return res
+          .status(400)
+          .type('html')
+          .send(
+            renderOAuthCallbackHtml(
+              false,
+              'Invalid or expired FamilySearch OAuth state. Please try again.'
+            )
+          );
+      }
+
+      const clientId = process.env['FAMILYSEARCH_CLIENT_ID']?.trim() || '';
+      const clientSecret = process.env['FAMILYSEARCH_CLIENT_SECRET']?.trim() || '';
+      if (!clientId) {
+        return res
+          .status(500)
+          .type('html')
+          .send(renderOAuthCallbackHtml(false, 'FAMILYSEARCH_CLIENT_ID is missing.'));
+      }
+
+      try {
+        const tokenBody = new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          code,
+          redirect_uri: getFamilySearchRedirectUri(options.workerMode),
+          code_verifier: stateCheck.codeVerifier,
+        });
+        if (clientSecret) {
+          tokenBody.set('client_secret', clientSecret);
+        }
+
+        const tokenResp = await fetch(getFamilySearchTokenUrl(), {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: tokenBody,
+          signal: AbortSignal.timeout(12000),
+        });
+
+        const rawText = await tokenResp.text();
+        let tokenData: {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+          error?: string;
+          error_description?: string;
+        } = {};
+        try {
+          tokenData = JSON.parse(rawText) as typeof tokenData;
+        } catch {
+          tokenData = {};
+        }
+
+        if (!tokenResp.ok || !tokenData.access_token) {
+          throw new Error(
+            tokenData.error_description ||
+              tokenData.error ||
+              `Token exchange failed (HTTP ${tokenResp.status})`
+          );
+        }
+
+        const sessionId = crypto.randomBytes(32).toString('hex');
+        const expiresInMs =
+          typeof tokenData.expires_in === 'number' && tokenData.expires_in > 0
+            ? tokenData.expires_in * 1000
+            : undefined;
+
+        saveFamilySearchSession(sessionId, {
+          accessToken: tokenData.access_token,
+          refreshToken: tokenData.refresh_token,
+          ttlMs: expiresInMs,
+        });
+
+        res.cookie(FAMILYSEARCH_SESSION_COOKIE_NAME, sessionId, {
+          ...fsSessionCookieBase,
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+        });
+        return res.type('html').send(renderOAuthCallbackHtml(true));
+      } catch (err) {
+        console.error('FamilySearch OAuth callback error:', err);
+        const msg =
+          err instanceof Error ? err.message : 'FamilySearch token exchange failed.';
+        // Avoid 502/503/504 (AI Studio Nginx intercepts them with warmup.html)
+        return res.status(500).type('html').send(renderOAuthCallbackHtml(false, msg));
+      }
+    }
+  );
+
+  // FamilySearch OAuth 2.0 connection status & user profile lookup
+  app.get('/api/familysearch/auth/status', async (req, res) => {
+    const configured = Boolean(process.env['FAMILYSEARCH_CLIENT_ID']?.trim());
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    let session = getFamilySearchSession(sid);
+
+    if (session && !session.user) {
+      try {
+        const userResp = await fetch(`${getFamilySearchApiBase()}/platform/users/current`, {
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json, application/json',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (userResp.status === 401) {
+          deleteFamilySearchSession(sid);
+          res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+          session = null;
+        } else if (userResp.ok) {
+          const userData = (await userResp.json()) as {
+            users?: Array<{
+              id?: string;
+              contactName?: string;
+              displayName?: string;
+              email?: string;
+              personId?: string;
+              treeUserId?: string;
+            }>;
+          };
+          const u = userData.users?.[0];
+          if (u) {
+            const summary: FamilySearchUserSummary = {
+              id: u.id,
+              contactName: u.contactName,
+              displayName: u.displayName || u.contactName,
+              email: u.email,
+              personId: u.personId,
+              treeUserId: u.treeUserId,
+            };
+            updateFamilySearchSessionUser(sid!, summary);
+          }
+        }
+      } catch {
+        // Keep session active if profile lookup briefly times out
+      }
+    }
+
+    return res.json({
+      configured,
+      connected: Boolean(session),
+      environment: getFamilySearchEnvironment(),
+      authUrl: getFamilySearchAuthUrl(),
+      redirectUri: getFamilySearchRedirectUri(options.workerMode),
+      user: session?.user ?? null,
+    });
+  });
+
+  // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
+  app.get('/api/familysearch/ancestry', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const generationsRaw = Number(req.query['generations'] || 4);
+    const generations = Number.isFinite(generationsRaw)
+      ? Math.max(1, Math.min(8, Math.round(generationsRaw)))
+      : 4;
+    const apiBase = getFamilySearchApiBase();
+
+    try {
+      let personId = session.user?.personId || '';
+      if (!personId) {
+        const curResp = await fetch(`${apiBase}/platform/tree/current-person`, {
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-gedcomx-v1+json, application/json',
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (curResp.status === 401) {
+          deleteFamilySearchSession(sid);
+          res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+          return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+        }
+        if (curResp.ok) {
+          const curData = (await curResp.json()) as {
+            persons?: Array<{ id?: string }>;
+          };
+          personId = curData.persons?.[0]?.id || '';
+        }
+      }
+
+      if (!personId) {
+        return res.status(404).json({
+          error: 'No FamilySearch Tree person profile was returned for this account.',
+        });
+      }
+
+      const ancResp = await fetch(
+        `${apiBase}/platform/tree/ancestry?person=${encodeURIComponent(personId)}&generations=${generations}`,
+        {
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-gedcomx-v1+json, application/json',
+          },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (ancResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (!ancResp.ok) {
+        return res.status(ancResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch ancestry lookup returned HTTP ${ancResp.status}.`,
+        });
+      }
+
+      interface GedcomXPerson {
+        id?: string;
+        living?: boolean;
+        gender?: { type?: string };
+        names?: Array<{
+          nameForms?: Array<{
+            fullText?: string;
+            parts?: Array<{ type?: string; value?: string }>;
+          }>;
+        }>;
+        facts?: Array<{
+          type?: string;
+          date?: { original?: string };
+          place?: { original?: string };
+        }>;
+        display?: {
+          name?: string;
+          gender?: string;
+          birthDate?: string;
+          birthPlace?: string;
+          deathDate?: string;
+          deathPlace?: string;
+          ascendancyNumber?: string;
+        };
+      }
+
+      interface GedcomXRel {
+        type?: string;
+        person1?: { resourceId?: string; resource?: string };
+        person2?: { resourceId?: string; resource?: string };
+      }
+
+      const gedcomx = (await ancResp.json()) as {
+        persons?: GedcomXPerson[];
+        relationships?: GedcomXRel[];
+      };
+
+      const extractRelId = (ref?: { resourceId?: string; resource?: string }) => {
+        if (ref?.resourceId) return ref.resourceId;
+        if (ref?.resource) return ref.resource.replace(/^#/, '').split('/').pop() || '';
+        return '';
+      };
+
+      const ancestors = (gedcomx.persons ?? [])
+        .filter((p): p is GedcomXPerson & { id: string } => Boolean(p.id))
+        .map((p) => {
+          const nameForm = p.names?.[0]?.nameForms?.[0];
+          const givenPart =
+            nameForm?.parts?.find((pt) => pt.type?.includes('Given'))?.value || '';
+          const surnamePart =
+            nameForm?.parts?.find((pt) => pt.type?.includes('Surname'))?.value || '';
+          const fullName = (
+            p.display?.name ||
+            nameForm?.fullText ||
+            `${givenPart} ${surnamePart}`.trim() ||
+            'Unknown Ancestor'
+          ).trim();
+
+          const birthFact = p.facts?.find((f) => f.type?.includes('Birth'));
+          const deathFact = p.facts?.find((f) => f.type?.includes('Death'));
+          const rawGender = (p.display?.gender || p.gender?.type || '').toLowerCase();
+          const gender: 'male' | 'female' | 'unknown' = rawGender.includes('female')
+            ? 'female'
+            : rawGender.includes('male')
+            ? 'male'
+            : 'unknown';
+
+          return {
+            fsId: p.id,
+            fullName,
+            givenName: givenPart,
+            surname: surnamePart,
+            gender,
+            living: Boolean(p.living),
+            birthDate: p.display?.birthDate || birthFact?.date?.original || '',
+            birthPlace: p.display?.birthPlace || birthFact?.place?.original || '',
+            deathDate: p.display?.deathDate || deathFact?.date?.original || '',
+            deathPlace: p.display?.deathPlace || deathFact?.place?.original || '',
+            ascendancyNumber: p.display?.ascendancyNumber || '',
+          };
+        });
+
+      const relationships = (gedcomx.relationships ?? [])
+        .map((r) => ({
+          type: r.type?.includes('Couple')
+            ? ('couple' as const)
+            : r.type?.includes('ParentChild')
+            ? ('parent-child' as const)
+            : null,
+          person1Id: extractRelId(r.person1),
+          person2Id: extractRelId(r.person2),
+        }))
+        .filter(
+          (
+            r
+          ): r is {
+            type: 'couple' | 'parent-child';
+            person1Id: string;
+            person2Id: string;
+          } => Boolean(r.type && r.person1Id && r.person2Id)
+        );
+
+      return res.json({
+        rootPersonId: personId,
+        environment: getFamilySearchEnvironment(),
+        ancestors,
+        relationships,
+      });
+    } catch (err) {
+      console.error('FamilySearch ancestry error:', err);
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to load FamilySearch ancestry.',
+      });
+    }
+  });
+
+  // FamilySearch OAuth 2.0 logout - enforce strict Origin check on cookie mutation
+  app.post('/api/familysearch/auth/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    deleteFamilySearchSession(sid);
+    res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+    return res.json({ ok: true });
   });
 
   // Search internet for existing genealogical records using modern web APIs + Gemini Search Grounding (excluding familysearch.org)

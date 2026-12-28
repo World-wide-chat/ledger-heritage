@@ -17,7 +17,12 @@ interface Env {
 export default {
   fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
     const { pathname } = new URL(request.url);
-    if (pathname === '/api' || pathname.startsWith('/api/')) {
+    if (
+      pathname === '/api' ||
+      pathname.startsWith('/api/') ||
+      pathname === '/auth/familysearch/callback' ||
+      pathname === '/auth/familysearch/callback/'
+    ) {
       return handleApiRequest.fetch(request, env, ctx);
     }
     return env.ASSETS.fetch(request);

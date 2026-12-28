@@ -11,6 +11,8 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { FamilySearchConnectCard } from './FamilySearchConnectCard';
+import type { FamilyTree } from '../types';
 
 export type PublicDocPage = 'privacy' | 'terms' | 'security' | 'compatibility' | 'support';
 
@@ -18,6 +20,10 @@ interface PublicCompliancePagesProps {
   page: PublicDocPage;
   onNavigatePage: (page: PublicDocPage) => void;
   onBackHome: () => void;
+  firebaseUser?: { uid: string; displayName: string } | null;
+  activeTree?: FamilyTree | null;
+  canEditActiveTree?: boolean;
+  onImportedTree?: (treeId: string) => void;
 }
 
 const CONTACT_EMAIL = 'donaldridley41@gmail.com';
@@ -35,6 +41,10 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
   page,
   onNavigatePage,
   onBackHome,
+  firebaseUser,
+  activeTree,
+  canEditActiveTree,
+  onImportedTree,
 }) => {
   const [copiedUri, setCopiedUri] = useState<string | null>(null);
   const [contactName, setContactName] = useState('');
@@ -192,15 +202,23 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
 
             <section className="space-y-4 pt-8 border-t border-zinc-200 dark:border-zinc-800">
               <h2 className="text-xl font-serif font-medium text-zinc-900 dark:text-zinc-100">
-                Environment-Separated OAuth Callback URI
+                Beta OAuth 2.0 Connection &amp; Callback URI
               </h2>
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Register each environment (Sandbox / Integration, Beta, and Production) separately in the FamilySearch Developer Center. Callback URIs must match verbatim and gracefully handle <code className="font-mono text-xs">error=access_denied</code> cancellations.
+                Heritage Ledger connects directly to FamilySearch&apos;s Beta OAuth 2.0 endpoint (<code className="font-mono text-xs">https://identbeta.familysearch.org/cis-web/oauth2/v3/authorization</code>) with PKCE (<code className="font-mono text-xs">S256</code>) and environment-separated callback URIs. Callback URIs must match verbatim and gracefully handle <code className="font-mono text-xs">error=access_denied</code> cancellations.
               </p>
+
+              <FamilySearchConnectCard
+                firebaseUser={firebaseUser}
+                activeTree={activeTree}
+                canEditActiveTree={canEditActiveTree}
+                onImportedTree={onImportedTree ? (treeId) => onImportedTree(treeId) : undefined}
+              />
+
               <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                    Suggested Production Redirect URI
+                    Registered Redirect URI
                   </span>
                   <button
                     type="button"

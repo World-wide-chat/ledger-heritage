@@ -1255,6 +1255,16 @@ function AppShell() {
               clearPublicPage();
               setSection('home');
             }}
+            firebaseUser={userSummary ? { uid: userSummary.uid, displayName: userSummary.displayName } : null}
+            activeTree={activeTree}
+            canEditActiveTree={canEdit}
+            onImportedTree={(treeId) => {
+              clearPublicPage();
+              setActiveTreeId(treeId);
+              setSelectedPersonId(null);
+              setShowProfileModal(false);
+              setSection('tree');
+            }}
           />
         ) : (
         <>
@@ -1571,6 +1581,7 @@ function AppShell() {
         <CollaborateAndExportModal
           tree={activeTree}
           userId={firebaseUser.uid}
+          userName={firebaseUser.displayName || 'Family Historian'}
           people={people}
           marriages={marriages}
           citations={citations}
@@ -1583,6 +1594,13 @@ function AppShell() {
             setShowCollabExportModal(false);
             setImportDefaultMode(canEdit ? 'merge-active' : 'new-tree');
             setShowImportModal(true);
+          }}
+          onImportedTree={(treeId) => {
+            setShowCollabExportModal(false);
+            setActiveTreeId(treeId);
+            setSelectedPersonId(null);
+            setShowProfileModal(false);
+            setSection('tree');
           }}
         />
       )}
