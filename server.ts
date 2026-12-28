@@ -1,0 +1,913 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+// Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp3',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/flac',
+]);
+
+function isExcludedFamilySearchUrl(url?: string): boolean {
+  if (!url) return false;
+  return url.toLowerCase().includes('familysearch.org');
+}
+
+const ARCHIVE_HEADERS = {
+  'User-Agent': 'HeritageLedger/1.0 (https://heritage-ledger.app; archival-research)',
+  Accept: 'application/json',
+};
+
+function isQuotaErrorMessage(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return lower.includes('429') || lower.includes('quota') || lower.includes('rate limit') || lower.includes('resource_exhausted');
+}
+
+function formatGeminiError(err: unknown, fallback: string): { message: string; status: number; isQuota: boolean; isTimeout: boolean } {
+  const raw = err instanceof Error ? err.message : fallback;
+  const lower = raw.toLowerCase();
+  const isTimeout = lower.includes('timed out') || lower.includes('timeout') || lower.includes('abort');
+  const isQuota = isQuotaErrorMessage(raw);
+
+  if (isQuota) {
+    return {
+      message:
+        'AI synthesis is temporarily paused because the Gemini free-tier quota limit was reached. You can select a billing-enabled key in Settings > Secrets to restore AI summaries.',
+      status: 429,
+      isQuota: true,
+      isTimeout: false,
+    };
+  }
+  if (isTimeout) {
+    return {
+      message: 'AI research took too long to respond and timed out. Please try again in a moment.',
+      status: 504,
+      isQuota: false,
+      isTimeout: true,
+    };
+  }
+  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
+    return {
+      message: 'Please check your Gemini API key configuration in Settings > Secrets.',
+      status: 403,
+      isQuota: false,
+      isTimeout: false,
+    };
+  }
+  return {
+    message: raw || fallback,
+    status: 502,
+    isQuota: false,
+    isTimeout: false,
+  };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+    }, ms);
+  });
+  // Ensure late rejections from the underlying SDK promise never crash Node
+  promise.catch(() => {});
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+interface SearchCandidate {
+  candidateName: string;
+  birthDate: string;
+  birthPlace: string;
+  deathDate: string;
+  deathPlace: string;
+  occupation: string;
+  spouseName: string;
+  parentNames: string;
+  summary: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  recordType: string;
+  confidence: 'primary' | 'secondary' | 'unverified';
+}
+
+type SearchCategory =
+  | 'all'
+  | 'census'
+  | 'military'
+  | 'obituary'
+  | 'cemetery'
+  | 'immigration'
+  | 'newspaper'
+  | 'probate'
+  | 'surname'
+  | 'vital'
+  | 'place';
+
+const CATEGORY_PROMPT_GUIDES: Record<SearchCategory, string> = {
+  all: 'census indexes, newspapers, obituaries, Find a Grave, WikiTree, Wikidata, Library of Congress, Internet Archive, and National Archives',
+  census: 'historical federal and state census records (1790–1950), enumeration districts, household listings, city directories, and residency records',
+  military: 'military service records, draft registration cards (WWI/WWII), enlistment rolls, pension files, unit histories, medals, and veteran burial registries',
+  obituary: 'obituaries, death notices, funeral home records, memorial tributes, and local newspaper death announcements',
+  cemetery: 'Find a Grave, BillionGraves, cemetery burial indexes, headstone inscriptions, plot records, and veteran markers',
+  immigration: 'ship passenger manifests, Ellis Island / Castle Garden / port arrival lists, naturalization declarations, petitions, and passport applications',
+  newspaper: 'Chronicling America, historic newspapers, marriage announcements, birth notices, society pages, and local news articles',
+  probate: 'wills, probate court dockets, estate inventories, land deeds, tax rolls, and property transfers',
+  surname: 'surname etymology, linguistic origins, historical geographic distribution, earliest documented bearers, and variant spellings',
+  vital: 'birth certificates/indexes, marriage licenses/bonds, divorce decrees, death certificates, and parish/church registers',
+  place: 'historical town/county chronicles, historic landmarks, old street maps, parish boundaries, and local archival repositories',
+};
+
+async function fetchPublicWebApis(
+  queryText: string,
+  options: { deepMode?: boolean; category?: SearchCategory } = {}
+): Promise<SearchCandidate[]> {
+  const results: SearchCandidate[] = [];
+  const encoded = encodeURIComponent(queryText);
+  const { deepMode = false, category = 'all' } = options;
+  const timeoutMs = deepMode ? 6500 : 4500;
+  const maxRows = deepMode ? 6 : 4;
+
+  const tasks = [
+    // 1. Wikipedia REST / Action Search API
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=${maxRows}&format=json&origin=*&srsearch=${encoded}`,
+          { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          query?: { search?: Array<{ title: string; snippet: string; pageid: number }> };
+        };
+        for (const item of data.query?.search ?? []) {
+          const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').trim();
+          const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/\s+/g, '_'))}`;
+          if (!isExcludedFamilySearchUrl(url)) {
+            results.push({
+              candidateName: item.title,
+              birthDate: '',
+              birthPlace: '',
+              deathDate: '',
+              deathPlace: '',
+              occupation: '',
+              spouseName: '',
+              parentNames: '',
+              summary: cleanSnippet,
+              sourceTitle: `Wikipedia Biographical Index: ${item.title}`,
+              sourceUrl: url,
+              recordType: 'Biographical Archive',
+              confidence: 'secondary',
+            });
+          }
+        }
+      } catch {
+        // Non-fatal external API timeout
+      }
+    })(),
+
+    // 2. Library of Congress Modern JSON Search API
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://www.loc.gov/search/?fo=json&c=${maxRows}&q=${encoded}`,
+          { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          results?: Array<{
+            title?: string;
+            date?: string;
+            url?: string;
+            description?: string[];
+            subject?: string[];
+          }>;
+        };
+        for (const item of data.results ?? []) {
+          const url = item.url || '';
+          if (url && !isExcludedFamilySearchUrl(url)) {
+            results.push({
+              candidateName: item.title || queryText,
+              birthDate: item.date || '',
+              birthPlace: '',
+              deathDate: '',
+              deathPlace: '',
+              occupation: '',
+              spouseName: '',
+              parentNames: '',
+              summary: (item.description && item.description[0]) || 'Library of Congress digitized historical record.',
+              sourceTitle: `Library of Congress: ${item.title || 'Archival Record'}`,
+              sourceUrl: url,
+              recordType: 'National Archive (LOC)',
+              confidence: 'primary',
+            });
+          }
+        }
+      } catch {
+        // Non-fatal external API timeout
+      }
+    })(),
+
+    // 3. Internet Archive Advanced Search JSON API
+    (async () => {
+      try {
+        const res = await fetch(
+          `https://archive.org/advancedsearch.php?q=${encoded}+AND+mediatype:(texts)&fl[]=identifier,title,date,description&rows=${maxRows}&output=json`,
+          { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          response?: {
+            docs?: Array<{
+              identifier?: string;
+              title?: string;
+              date?: string;
+              description?: string | string[];
+            }>;
+          };
+        };
+        for (const doc of data.response?.docs ?? []) {
+          if (!doc.identifier) continue;
+          const url = `https://archive.org/details/${encodeURIComponent(doc.identifier)}`;
+          const desc = Array.isArray(doc.description) ? doc.description[0] : doc.description;
+          results.push({
+            candidateName: doc.title || queryText,
+            birthDate: doc.date || '',
+            birthPlace: '',
+            deathDate: '',
+            deathPlace: '',
+            occupation: '',
+            spouseName: '',
+            parentNames: '',
+            summary: (desc || 'Digitized archival text or city directory on Internet Archive.').slice(0, 320),
+            sourceTitle: `Internet Archive: ${doc.title || doc.identifier}`,
+            sourceUrl: url,
+            recordType: 'Digitized Directory / Book',
+            confidence: 'secondary',
+          });
+        }
+      } catch {
+        // Non-fatal external API timeout
+      }
+    })(),
+  ];
+
+  // 4. Chronicling America Historic Newspapers (Deep mode or newspaper/obituary/military)
+  if (deepMode || category === 'newspaper' || category === 'obituary' || category === 'military') {
+    tasks.push(
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://chroniclingamerica.loc.gov/search/pages/results/?andtext=${encoded}&format=json&rows=4`,
+            { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            items?: Array<{
+              title?: string;
+              date?: string;
+              city?: string[];
+              state?: string[];
+              id?: string;
+              ocr_eng?: string;
+            }>;
+          };
+          for (const item of data.items ?? []) {
+            if (!item.id) continue;
+            const url = `https://chroniclingamerica.loc.gov${item.id.startsWith('/') ? '' : '/'}${item.id}`;
+            if (isExcludedFamilySearchUrl(url)) continue;
+            const place = [...(item.city ?? []), ...(item.state ?? [])].filter(Boolean).join(', ');
+            const rawDate = item.date || '';
+            const prettyDate =
+              rawDate.length === 8
+                ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+                : rawDate;
+            results.push({
+              candidateName: item.title || queryText,
+              birthDate: prettyDate,
+              birthPlace: place,
+              deathDate: '',
+              deathPlace: '',
+              occupation: '',
+              spouseName: '',
+              parentNames: '',
+              summary: (item.ocr_eng || 'Historic newspaper page indexed by Chronicling America.')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 320),
+              sourceTitle: `Historic Newspaper: ${item.title || 'Chronicling America'}${prettyDate ? ` (${prettyDate})` : ''}`,
+              sourceUrl: url,
+              recordType: 'Historic Newspaper',
+              confidence: 'primary',
+            });
+          }
+        } catch {
+          // Non-fatal external API timeout
+        }
+      })()
+    );
+  }
+
+  // 5. Open Library Genealogical & Local History Books (Deep mode)
+  if (deepMode) {
+    tasks.push(
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://openlibrary.org/search.json?q=${encoded}&limit=4`,
+            { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            docs?: Array<{
+              key?: string;
+              title?: string;
+              author_name?: string[];
+              first_publish_year?: number;
+              subject?: string[];
+            }>;
+          };
+          for (const doc of data.docs ?? []) {
+            if (!doc.key || !doc.title) continue;
+            const url = `https://openlibrary.org${doc.key}`;
+            const authors = (doc.author_name ?? []).slice(0, 2).join(', ');
+            const subjects = (doc.subject ?? []).slice(0, 4).join(', ');
+            results.push({
+              candidateName: doc.title,
+              birthDate: doc.first_publish_year ? String(doc.first_publish_year) : '',
+              birthPlace: '',
+              deathDate: '',
+              deathPlace: '',
+              occupation: '',
+              spouseName: '',
+              parentNames: '',
+              summary: [
+                authors ? `Author: ${authors}.` : '',
+                subjects ? `Topics: ${subjects}.` : 'Published historical or genealogical volume indexed in Open Library.',
+              ]
+                .filter(Boolean)
+                .join(' ')
+                .slice(0, 320),
+              sourceTitle: `Open Library: ${doc.title}`,
+              sourceUrl: url,
+              recordType: 'Historical Publication',
+              confidence: 'secondary',
+            });
+          }
+        } catch {
+          // Non-fatal external API timeout
+        }
+      })()
+    );
+
+    // 6. Wikidata Structured Knowledge Entities (Deep mode)
+    tasks.push(
+      (async () => {
+        try {
+          const res = await fetch(
+            `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encoded}&language=en&format=json&limit=4`,
+            { headers: ARCHIVE_HEADERS, signal: AbortSignal.timeout(timeoutMs) }
+          );
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }>;
+          };
+          for (const item of data.search ?? []) {
+            if (!item.id || !item.label) continue;
+            const url = `https://www.wikidata.org/wiki/${encodeURIComponent(item.id)}`;
+            results.push({
+              candidateName: item.label,
+              birthDate: '',
+              birthPlace: '',
+              deathDate: '',
+              deathPlace: '',
+              occupation: '',
+              spouseName: '',
+              parentNames: '',
+              summary: item.description || 'Structured historical entity recorded in Wikidata.',
+              sourceTitle: `Wikidata Entity: ${item.label} (${item.id})`,
+              sourceUrl: url,
+              recordType: 'Wikidata Index',
+              confidence: 'secondary',
+            });
+          }
+        } catch {
+          // Non-fatal external API timeout
+        }
+      })()
+    );
+  }
+
+  await Promise.all(tasks);
+  return results;
+}
+
+async function createApp() {
+  const app = express();
+  app.use(express.json({ limit: '2mb' }));
+
+  // Health endpoint
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // Search internet for existing genealogical records using modern web APIs + Gemini Search Grounding (excluding familysearch.org)
+  app.post('/api/records/search', async (req, res) => {
+    const {
+      firstName = '',
+      lastName = '',
+      birthYear = '',
+      birthPlace = '',
+      deathYear = '',
+      deathPlace = '',
+      spouseName = '',
+      parentNames = '',
+      occupation = '',
+      extraContext = '',
+      query = '',
+      category = 'all',
+      deepMode = false,
+    } = req.body ?? {};
+
+    const validCategory: SearchCategory =
+      category && category in CATEGORY_PROMPT_GUIDES ? (category as SearchCategory) : 'all';
+    const isDeep = Boolean(deepMode);
+
+    const fullName = `${String(firstName).trim()} ${String(lastName).trim()}`.trim();
+    const searchSubject = String(query || fullName).trim();
+
+    if (!searchSubject) {
+      return res.status(400).json({ error: 'Provide a name or search query to look up historical records.' });
+    }
+
+    const combinedQuery = [
+      searchSubject,
+      birthYear ? `${birthYear}` : '',
+      birthPlace ? `${birthPlace}` : '',
+      deathYear ? `${deathYear}` : '',
+      deathPlace ? `${deathPlace}` : '',
+      extraContext ? String(extraContext).trim() : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const apiQuery = [
+      searchSubject,
+      birthYear ? `${birthYear}` : '',
+      birthPlace ? `${birthPlace}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    // Run modern public APIs in parallel with Gemini Google Search grounding
+    const publicApiPromise = fetchPublicWebApis(apiQuery, {
+      deepMode: isDeep,
+      category: validCategory,
+    });
+
+    let groundedFindings = '';
+    const groundedSources: Array<{ url: string; title?: string }> = [];
+    let geminiError: string | null = null;
+    let skipParseStep = false;
+
+    const categoryGuide = CATEGORY_PROMPT_GUIDES[validCategory];
+    const richContextLines = [
+      fullName ? `Name: ${fullName}` : `Subject: ${searchSubject}`,
+      birthYear || birthPlace ? `Birth: ${[birthYear, birthPlace].filter(Boolean).join(', ')}` : '',
+      deathYear || deathPlace ? `Death: ${[deathYear, deathPlace].filter(Boolean).join(', ')}` : '',
+      spouseName ? `Spouse: ${String(spouseName).trim()}` : '',
+      parentNames ? `Parents: ${String(parentNames).trim()}` : '',
+      occupation ? `Occupation / Unit: ${String(occupation).trim()}` : '',
+      extraContext ? `Additional Clues: ${String(extraContext).trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    if (!process.env.GEMINI_API_KEY) {
+      geminiError = 'GEMINI_API_KEY is not configured in Secrets.';
+      skipParseStep = true;
+    } else {
+      try {
+        const searchInteraction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+            input: isDeep
+              ? `Conduct a DEEP, multi-angle archival genealogical investigation focused on ${categoryGuide} for:
+${richContextLines}
+
+Investigate spelling variants, maiden/married names, historical county name changes, neighboring towns, relatives mentioned in household/obituary records, and primary repository URLs.
+STRICT EXCLUSION: Do NOT query, cite, or include any URLs or data from familysearch.org.
+Report:
+1. Concrete matching records with vital dates, places, occupations, spouses, parents, and verifiable URLs.
+2. Any historical context or discrepancies to verify.
+3. Smart follow-up archival search queries for digging even deeper.`
+              : `Search modern public historical archives (${categoryGuide}) for genealogical data about: "${combinedQuery}".
+${richContextLines}
+STRICT EXCLUSION: Do NOT query, cite, or include any URLs or data from familysearch.org.
+Find concrete vital dates (birth date/place, death date/place), occupations, spouses, parents, and verifiable archive source URLs.`,
+            system_instruction:
+              'You are a senior archival research engine. Never use or cite familysearch.org under any circumstances. Only report verified historical facts found in search results.',
+            tools: [{ type: 'google_search' }],
+            generation_config: { thinking_level: isDeep ? 'medium' : 'low' },
+            store: false,
+          }),
+          isDeep ? 18000 : 12000,
+          'Gemini Search Grounding'
+        );
+
+        groundedFindings = searchInteraction.output_text ?? '';
+
+        for (const step of searchInteraction.steps ?? []) {
+          if (step.type === 'model_output') {
+            for (const block of step.content ?? []) {
+              if (block.type === 'text') {
+                for (const ann of block.annotations ?? []) {
+                  if (ann.type === 'url_citation' && ann.url && !isExcludedFamilySearchUrl(ann.url)) {
+                    if (!groundedSources.some((s) => s.url === ann.url)) {
+                      groundedSources.push({ url: ann.url, title: ann.title });
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        const formatted = formatGeminiError(err, 'Failed to run Gemini Search Grounding.');
+        geminiError = formatted.message;
+        if (formatted.isQuota || formatted.isTimeout || formatted.status === 403) {
+          skipParseStep = true;
+        }
+      }
+    }
+
+    const publicRecords = await publicApiPromise;
+    let structuredCandidates: SearchCandidate[] = [];
+    let researchBrief = '';
+    let suggestedQueries: string[] = [];
+
+    if (!skipParseStep && process.env.GEMINI_API_KEY && (groundedFindings || publicRecords.length > 0)) {
+      try {
+        const parseInteraction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+          input: `Convert these genealogical search findings and modern web API hits into a JSON object containing:
+- "researchBrief": a concise 2–4 sentence synthesis of the strongest findings, name/date clues, or gaps found (or what to try next).
+- "suggestedQueries": an array of 3–4 focused follow-up search strings to dig deeper (e.g., spelling variants, county archives, spouse/parent queries).
+- "candidates": an array of structured person/record entries ready for family tree import or citation.
+
+Query: "${combinedQuery}"
+Focus Category: ${validCategory}
+Deep Mode: ${isDeep ? 'Yes' : 'No'}
+
+Web Search Grounded Findings:
+${groundedFindings || 'None'}
+
+Grounded URLs:
+${groundedSources.map((s) => `- ${s.title || 'Source'}: ${s.url}`).join('\n') || 'None'}
+
+Public Web API Hits (Wikipedia / LOC / Internet Archive / Chronicling America / Open Library / Wikidata):
+${JSON.stringify(publicRecords.slice(0, isDeep ? 16 : 8))}
+
+STRICT RULE: Exclude any record whose sourceUrl contains "familysearch.org". Only include real findings from the context above.`,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                researchBrief: { type: 'string' },
+                suggestedQueries: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                candidates: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      candidateName: { type: 'string' },
+                      birthDate: { type: 'string' },
+                      birthPlace: { type: 'string' },
+                      deathDate: { type: 'string' },
+                      deathPlace: { type: 'string' },
+                      occupation: { type: 'string' },
+                      spouseName: { type: 'string' },
+                      parentNames: { type: 'string' },
+                      summary: { type: 'string' },
+                      sourceTitle: { type: 'string' },
+                      sourceUrl: { type: 'string' },
+                      recordType: { type: 'string' },
+                      confidence: { type: 'string', enum: ['primary', 'secondary', 'unverified'] },
+                    },
+                    required: [
+                      'candidateName',
+                      'birthDate',
+                      'birthPlace',
+                      'deathDate',
+                      'deathPlace',
+                      'occupation',
+                      'spouseName',
+                      'parentNames',
+                      'summary',
+                      'sourceTitle',
+                      'sourceUrl',
+                      'recordType',
+                      'confidence',
+                    ],
+                  },
+                },
+              },
+              required: ['researchBrief', 'suggestedQueries', 'candidates'],
+            },
+          },
+          }),
+          10000,
+          'Gemini Structuring'
+        );
+
+        const parsed = JSON.parse(parseInteraction.output_text?.trim() || '{}') as {
+          researchBrief?: string;
+          suggestedQueries?: string[];
+          candidates?: SearchCandidate[];
+        };
+        researchBrief = (parsed.researchBrief || '').trim();
+        suggestedQueries = Array.isArray(parsed.suggestedQueries)
+          ? parsed.suggestedQueries.filter((q) => typeof q === 'string' && q.trim()).slice(0, 5)
+          : [];
+        structuredCandidates = Array.isArray(parsed.candidates)
+          ? parsed.candidates.filter((c) => !isExcludedFamilySearchUrl(c.sourceUrl))
+          : [];
+      } catch {
+        structuredCandidates = publicRecords;
+        researchBrief = groundedFindings ? groundedFindings.slice(0, 500) : '';
+      }
+    } else {
+      structuredCandidates = publicRecords;
+    }
+
+    if (structuredCandidates.length === 0 && publicRecords.length > 0) {
+      structuredCandidates = publicRecords;
+    }
+
+    if (geminiError && structuredCandidates.length === 0) {
+      return res.status(isQuotaErrorMessage(geminiError) ? 429 : 502).json({
+        error: geminiError,
+        candidates: [],
+        sources: [],
+      });
+    }
+
+    const maxOut = isDeep ? 16 : 10;
+    return res.json({
+      candidates: structuredCandidates.filter((c) => !isExcludedFamilySearchUrl(c.sourceUrl)).slice(0, maxOut),
+      sources: groundedSources.filter((s) => !isExcludedFamilySearchUrl(s.url)),
+      researchBrief,
+      suggestedQueries,
+      publicApiCount: publicRecords.length,
+      deepMode: isDeep,
+      category: validCategory,
+      warning: geminiError,
+    });
+  });
+
+  // Dedicated Genealogy & DNA Interpretation AI Chat Assistant
+  app.post('/api/ai/genealogy-chat', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    }
+
+    const { messages = [], treeContext = '', dnaContext = '' } = req.body ?? {};
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return res.status(400).json({ error: 'Messages array is required.' });
+    }
+
+    const systemInstruction = `You are a senior genetic genealogist and archival historian inside the Heritage Ledger workspace.
+Help users interpret DNA centimorgan (cM) match results, predict relationship pathways (e.g., 1st cousin, 2nd cousin once removed, half-sibling possibilities using Shared cM Project intervals), explain mtDNA / Y-DNA haplogroups and regional ancestry, and suggest next archival research steps.
+NEVER recommend or link to familysearch.org. Instead recommend Library of Congress, National Archives, state vital registries, Chronicling America, Wikidata, WikiTree, Find a Grave, and DNA triangulation.
+
+Current User Family Tree Context:
+${String(treeContext).slice(0, 3500)}
+
+Current User DNA Profile & Matches Context:
+${String(dnaContext).slice(0, 2500)}`;
+
+    const formattedTranscript = messages
+      .slice(-12)
+      .map((m: { role: string; text: string }) => `${m.role === 'user' ? 'User' : 'Genealogy Assistant'}: ${m.text}`)
+      .join('\n\n');
+
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: formattedTranscript,
+          system_instruction: systemInstruction,
+          tools: [{ type: 'google_search' }],
+          store: false,
+        }),
+        20000,
+        'Genealogy Assistant'
+      );
+
+      const citations: Array<{ url: string; title?: string }> = [];
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url && !isExcludedFamilySearchUrl(ann.url)) {
+                  if (!citations.some((c) => c.url === ann.url)) {
+                    citations.push({ url: ann.url, title: ann.title });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      return res.json({
+        reply: interaction.output_text || 'I could not generate an interpretation right now.',
+        citations,
+      });
+    } catch (err) {
+      const formatted = formatGeminiError(err, 'Genealogy assistant request failed.');
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Family Story Narrative Drafter (turns verified tree facts into editorial chronicle prose)
+  app.post('/api/ai/draft-story', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    }
+
+    const { title = '', year = '', location = '', peopleFacts = '' } = req.body ?? {};
+    if (!title && !peopleFacts) {
+      return res.status(400).json({ error: 'Provide a story title or linked relative facts.' });
+    }
+
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: `Write a refined, historically grounded editorial family chronicle (250–380 words) based ONLY on these verified facts and historical era context:
+Title: ${title}
+Year: ${year}
+Location: ${location}
+Verified Family Facts:
+${String(peopleFacts).slice(0, 2500)}
+
+Keep the tone documentary, literary, and warm without inventing unverified relatives.`,
+          system_instruction:
+            'You are an editorial family historian. Craft vivid, factual prose anchored in the provided dates, places, and occupations without fabricating genealogical claims.',
+          store: false,
+        }),
+        20000,
+        'Story Drafter'
+      );
+
+      return res.json({ draft: interaction.output_text || '' });
+    } catch (err) {
+      const formatted = formatGeminiError(err, 'Failed to draft story.');
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Oral History Audio Transcription using gemini-3.5-transcribe on v1beta
+  app.post('/api/ai/transcribe-audio', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
+    }
+
+    const { audioBase64 = '', mimeType = '' } = req.body ?? {};
+    const rawStr = String(audioBase64 || '').trim();
+    if (!rawStr) {
+      return res.status(400).json({ error: 'Audio data is required.' });
+    }
+
+    // Strip optional data URL prefix and normalize MIME type (drop codecs suffix e.g. ";codecs=opus")
+    let cleanBase64 = rawStr;
+    let detectedMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+    const dataUrlMatch = rawStr.match(/^data:([^;,]+)(?:;[^,]+)?;base64,(.+)$/i);
+    if (dataUrlMatch) {
+      detectedMime = dataUrlMatch[1].trim().toLowerCase();
+      cleanBase64 = dataUrlMatch[2].trim();
+    }
+
+    if (!detectedMime || !ALLOWED_AUDIO_MIME_TYPES.has(detectedMime)) {
+      return res.status(400).json({
+        error: `Unsupported audio format (${detectedMime || 'unknown'}). Use webm, mp3, wav, ogg, m4a, or aac.`,
+      });
+    }
+
+    if (cleanBase64.length > 1_000_000) {
+      return res.status(413).json({
+        error: 'Audio clip is too large to transcribe. Please record or upload a shorter clip (under ~500 KB).',
+      });
+    }
+
+    // Normalize common browser aliases for the API
+    const apiMime =
+      detectedMime === 'audio/m4a' || detectedMime === 'audio/x-m4a'
+        ? 'audio/mp4'
+        : detectedMime === 'audio/x-wav'
+        ? 'audio/wav'
+        : detectedMime === 'audio/mp3'
+        ? 'audio/mpeg'
+        : detectedMime;
+
+    try {
+      const interaction = await withTimeout(
+        audioAi.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: cleanBase64,
+              mime_type: apiMime,
+            },
+            {
+              type: 'text',
+              text: 'Transcribe this oral history recording accurately and cleanly with natural punctuation.',
+            },
+          ],
+          store: false,
+        }),
+        25000,
+        'Audio Transcription'
+      );
+
+      return res.json({ transcript: (interaction.output_text || '').trim() });
+    } catch (err) {
+      const formatted = formatGeminiError(err, 'Failed to transcribe audio.');
+      return res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Ensure unknown /api/* routes always return JSON instead of SPA HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Ensure Express body-parser / unexpected errors on /api/* return JSON
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const message = err instanceof Error ? err.message : 'Unexpected server error.';
+      return res.status(400).json({ error: message });
+    }
+    return next(err);
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Heritage Ledger server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+createApp();

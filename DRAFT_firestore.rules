@@ -1,0 +1,688 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStringList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isNumberList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is number);
+    }
+
+    // --- Relational Helpers for Trees ---
+    function treeExists(treeId) {
+      return exists(/databases/$(database)/documents/trees/$(treeId));
+    }
+
+    function getTree(treeId) {
+      return get(/databases/$(database)/documents/trees/$(treeId)).data;
+    }
+
+    function isTreeMember(treeId) {
+      return isSignedIn()
+        && treeExists(treeId)
+        && request.auth.uid in getTree(treeId).memberIds;
+    }
+
+    function isTreeEditor(treeId) {
+      return isVerifiedUser()
+        && treeExists(treeId)
+        && (
+          getTree(treeId).ownerId == request.auth.uid ||
+          request.auth.uid in getTree(treeId).editorIds
+        );
+    }
+
+    function isTreeEditorForCreate(treeId) {
+      return isTreeEditor(treeId) || (
+        isVerifiedUser()
+        && !treeExists(treeId)
+        && existsAfter(/databases/$(database)/documents/trees/$(treeId))
+        && getAfter(/databases/$(database)/documents/trees/$(treeId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    function isTreeOwner(treeId) {
+      return isVerifiedUser()
+        && treeExists(treeId)
+        && getTree(treeId).ownerId == request.auth.uid;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isBoundedString(data.displayName, 1, 120)
+        && isBoundedString(data.email, 3, 180)
+        && (!('photoUrl' in data) || isBoundedString(data.photoUrl, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyTree(data, treeId) {
+      return data.keys().hasAll(['id', 'title', 'ownerId', 'memberIds', 'editorIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'description', 'ownerId', 'rootPersonId', 'memberIds', 'editorIds', 'createdAt', 'updatedAt'])
+        && data.id == treeId
+        && isBoundedString(data.title, 1, 120)
+        && (!('description' in data) || isBoundedString(data.description, 0, 500))
+        && isValidId(data.ownerId)
+        && (!('rootPersonId' in data) || isBoundedString(data.rootPersonId, 0, 128))
+        && isStringList(data.memberIds, 20)
+        && data.memberIds.size() >= 1
+        && data.ownerId in data.memberIds
+        && isStringList(data.editorIds, 20)
+        && data.ownerId in data.editorIds
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTreeMember(data, memberId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'inviteCode', 'joinedAt'])
+        && data.uid == memberId
+        && isValidId(data.uid)
+        && isBoundedString(data.displayName, 1, 120)
+        && data.role in ['owner', 'editor', 'viewer']
+        && (!('inviteCode' in data) || isBoundedString(data.inviteCode, 0, 128))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidTreeInvite(data, code, treeId) {
+      return data.keys().hasAll(['code', 'treeId', 'treeTitle', 'role', 'active', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['code', 'treeId', 'treeTitle', 'role', 'active', 'createdBy', 'createdAt'])
+        && data.code == code
+        && data.treeId == treeId
+        && isBoundedString(data.treeTitle, 1, 120)
+        && data.role in ['editor', 'viewer']
+        && data.active is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPerson(data, personId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'firstName', 'lastName', 'gender', 'isLiving', 'parentIds', 'spouseIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'firstName', 'lastName', 'maidenName', 'gender', 'isLiving', 'birthDate', 'birthPlace', 'deathDate', 'deathPlace', 'occupation', 'bio', 'avatarUrl', 'avatarPhotoId', 'parentIds', 'spouseIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == personId
+        && data.treeId == treeId
+        && isBoundedString(data.firstName, 1, 80)
+        && isBoundedString(data.lastName, 0, 80)
+        && (!('maidenName' in data) || isBoundedString(data.maidenName, 0, 80))
+        && data.gender in ['male', 'female', 'other', 'unknown']
+        && data.isLiving is bool
+        && (!('birthDate' in data) || isBoundedString(data.birthDate, 0, 40))
+        && (!('birthPlace' in data) || isBoundedString(data.birthPlace, 0, 140))
+        && (!('deathDate' in data) || isBoundedString(data.deathDate, 0, 40))
+        && (!('deathPlace' in data) || isBoundedString(data.deathPlace, 0, 140))
+        && (!('occupation' in data) || isBoundedString(data.occupation, 0, 120))
+        && (!('bio' in data) || isBoundedString(data.bio, 0, 4000))
+        && (!('avatarUrl' in data) || isBoundedString(data.avatarUrl, 0, 500))
+        && (!('avatarPhotoId' in data) || isBoundedString(data.avatarPhotoId, 0, 128))
+        && isStringList(data.parentIds, 4)
+        && isStringList(data.spouseIds, 8)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarriage(data, marriageId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'spouseAId', 'spouseBId', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'spouseAId', 'spouseBId', 'marriageDate', 'marriagePlace', 'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == marriageId
+        && data.treeId == treeId
+        && isValidId(data.spouseAId)
+        && isValidId(data.spouseBId)
+        && data.spouseAId != data.spouseBId
+        && (!('marriageDate' in data) || isBoundedString(data.marriageDate, 0, 40))
+        && (!('marriagePlace' in data) || isBoundedString(data.marriagePlace, 0, 140))
+        && data.status in ['married', 'divorced', 'widowed', 'annulled']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhoto(data, photoId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'imageData', 'taggedPersonIds', 'tags', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'caption', 'dateTaken', 'location', 'imageData', 'taggedPersonIds', 'tags', 'uploadedBy', 'createdAt'])
+        && data.id == photoId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && (!('caption' in data) || isBoundedString(data.caption, 0, 600))
+        && (!('dateTaken' in data) || isBoundedString(data.dateTaken, 0, 40))
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && isBoundedString(data.imageData, 1, 360000)
+        && isStringList(data.taggedPersonIds, 20)
+        && isStringList(data.tags, 15)
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCitation(data, citationId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'title', 'confidence', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'title', 'repository', 'recordType', 'url', 'confidence', 'notes', 'createdBy', 'createdAt'])
+        && data.id == citationId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.title, 1, 200)
+        && (!('repository' in data) || isBoundedString(data.repository, 0, 160))
+        && (!('recordType' in data) || isBoundedString(data.recordType, 0, 80))
+        && (!('url' in data) || isBoundedString(data.url, 0, 500))
+        && data.confidence in ['primary', 'secondary', 'unverified']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStory(data, storyId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'year', 'content', 'linkedPersonIds', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'era', 'year', 'location', 'summary', 'content', 'coverPhotoUrl', 'linkedPersonIds', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.id == storyId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 160)
+        && (!('era' in data) || isBoundedString(data.era, 0, 60))
+        && data.year is number && data.year >= 1000 && data.year <= 2100
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('summary' in data) || isBoundedString(data.summary, 0, 400))
+        && isBoundedString(data.content, 1, 12000)
+        && (!('coverPhotoUrl' in data) || isBoundedString(data.coverPhotoUrl, 0, 500))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.authorId)
+        && isBoundedString(data.authorName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHint(data, hintId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'candidateName', 'sourceTitle', 'status', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'candidateName', 'birthDate', 'birthPlace', 'deathDate', 'deathPlace', 'sourceTitle', 'sourceUrl', 'recordType', 'summary', 'status', 'createdBy', 'createdAt'])
+        && data.id == hintId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.candidateName, 1, 140)
+        && (!('birthDate' in data) || isBoundedString(data.birthDate, 0, 40))
+        && (!('birthPlace' in data) || isBoundedString(data.birthPlace, 0, 140))
+        && (!('deathDate' in data) || isBoundedString(data.deathDate, 0, 40))
+        && (!('deathPlace' in data) || isBoundedString(data.deathPlace, 0, 140))
+        && isBoundedString(data.sourceTitle, 1, 200)
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('recordType' in data) || isBoundedString(data.recordType, 0, 80))
+        && (!('summary' in data) || isBoundedString(data.summary, 0, 1200))
+        && data.status in ['pending', 'accepted', 'dismissed']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDnaProfile(data, dnaId) {
+      return data.keys().hasAll(['id', 'ownerId', 'ownerName', 'kitLabel', 'snpCount', 'ethnicityBreakdown', 'signatureVector', 'discoverable', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'ownerName', 'kitLabel', 'provider', 'snpCount', 'haplogroupMtdna', 'haplogroupYdna', 'topRegion', 'ethnicityBreakdown', 'signatureVector', 'discoverable', 'createdAt'])
+        && data.id == dnaId
+        && isValidId(data.ownerId)
+        && isBoundedString(data.ownerName, 1, 120)
+        && isBoundedString(data.kitLabel, 1, 120)
+        && (!('provider' in data) || isBoundedString(data.provider, 0, 60))
+        && data.snpCount is number && data.snpCount >= 0 && data.snpCount <= 5000000
+        && (!('haplogroupMtdna' in data) || isBoundedString(data.haplogroupMtdna, 0, 40))
+        && (!('haplogroupYdna' in data) || isBoundedString(data.haplogroupYdna, 0, 40))
+        && (!('topRegion' in data) || isBoundedString(data.topRegion, 0, 80))
+        && data.ethnicityBreakdown is map && data.ethnicityBreakdown.keys().size() <= 12
+        && isNumberList(data.signatureVector, 16)
+        && data.discoverable is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDnaChat(data, chatId) {
+      return data.keys().hasAll(['id', 'participantIds', 'participantNames', 'sharedCm', 'predictedRelation', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'participantIds', 'participantNames', 'sharedCm', 'predictedRelation', 'lastMessage', 'createdAt', 'updatedAt'])
+        && data.id == chatId
+        && data.participantIds is list
+        && data.participantIds.size() == 2
+        && data.participantIds[0] is string
+        && data.participantIds[1] is string
+        && data.participantIds[0] != data.participantIds[1]
+        && data.participantNames is map
+        && data.participantNames.keys().size() == 2
+        && data.sharedCm is number && data.sharedCm >= 0 && data.sharedCm <= 3600
+        && isBoundedString(data.predictedRelation, 1, 80)
+        && (!('lastMessage' in data) || isBoundedString(data.lastMessage, 0, 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDnaChatMessage(data, messageId, chatId) {
+      return data.keys().hasAll(['id', 'chatId', 'senderId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'chatId', 'senderId', 'senderName', 'text', 'createdAt'])
+        && data.id == messageId
+        && data.chatId == chatId
+        && isValidId(data.senderId)
+        && isBoundedString(data.senderName, 1, 120)
+        && isBoundedString(data.text, 1, 2000)
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 2. Family Trees
+    match /trees/{treeId} {
+      allow get: if isValidId(treeId) && isSignedIn() && request.auth.uid in existing().memberIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isValidId(treeId)
+        && isVerifiedUser()
+        && isValidFamilyTree(incoming(), treeId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(treeId)
+        && isVerifiedUser()
+        && isValidFamilyTree(incoming(), treeId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Owner/Editor metadata update
+          (
+            (existing().ownerId == request.auth.uid || request.auth.uid in existing().editorIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'rootPersonId', 'updatedAt'])
+          )
+          ||
+          // Action: Owner managing collaborators
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'editorIds', 'updatedAt'])
+          )
+          ||
+          // Action: Invited collaborator joining atomically via members subcollection
+          (
+            !(request.auth.uid in existing().memberIds)
+            && request.auth.uid in incoming().memberIds
+            && incoming().memberIds.hasAll(existing().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() + 1
+            && existsAfter(/databases/$(database)/documents/trees/$(treeId)/members/$(request.auth.uid))
+            && (
+              (
+                getAfter(/databases/$(database)/documents/trees/$(treeId)/members/$(request.auth.uid)).data.role == 'editor'
+                && incoming().editorIds.hasAll(existing().editorIds)
+                && incoming().editorIds.size() == existing().editorIds.size() + 1
+                && request.auth.uid in incoming().editorIds
+              )
+              ||
+              (
+                getAfter(/databases/$(database)/documents/trees/$(treeId)/members/$(request.auth.uid)).data.role == 'viewer'
+                && incoming().editorIds == existing().editorIds
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'editorIds', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(treeId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+
+      // Tree Members Subcollection
+      match /members/{memberId} {
+        allow get: if isValidId(treeId) && isValidId(memberId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidTreeMember(incoming(), memberId)
+          && incoming().joinedAt == request.time
+          && (
+            (
+              existsAfter(/databases/$(database)/documents/trees/$(treeId))
+              && getAfter(/databases/$(database)/documents/trees/$(treeId)).data.ownerId == request.auth.uid
+              && memberId == request.auth.uid
+              && incoming().role == 'owner'
+            )
+            ||
+            (
+              memberId == request.auth.uid
+              && 'inviteCode' in incoming()
+              && isValidId(incoming().inviteCode)
+              && exists(/databases/$(database)/documents/trees/$(treeId)/invites/$(incoming().inviteCode))
+              && get(/databases/$(database)/documents/trees/$(treeId)/invites/$(incoming().inviteCode)).data.active == true
+              && incoming().role == get(/databases/$(database)/documents/trees/$(treeId)/invites/$(incoming().inviteCode)).data.role
+            )
+          );
+
+        allow update: if isValidId(treeId)
+          && isValidId(memberId)
+          && isTreeOwner(treeId)
+          && isValidTreeMember(incoming(), memberId)
+          && incoming().uid == existing().uid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName']);
+
+        allow delete: if isValidId(treeId)
+          && isValidId(memberId)
+          && (isTreeOwner(treeId) || isOwner(memberId));
+      }
+
+      // Tree Invites Subcollection
+      match /invites/{inviteCode} {
+        allow get: if isValidId(treeId) && isValidId(inviteCode) && isSignedIn();
+        allow list: if isValidId(treeId) && isTreeEditor(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(inviteCode)
+          && isTreeEditor(treeId)
+          && isValidTreeInvite(incoming(), inviteCode, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(inviteCode)
+          && isTreeEditor(treeId)
+          && isValidTreeInvite(incoming(), inviteCode, treeId)
+          && incoming().code == existing().code
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'role']);
+
+        allow delete: if isValidId(treeId) && isValidId(inviteCode) && isTreeOwner(treeId);
+      }
+
+      // People Subcollection
+      match /people/{personId} {
+        allow get: if isValidId(treeId) && isValidId(personId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(personId)
+          && isTreeEditorForCreate(treeId)
+          && isValidPerson(incoming(), personId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(personId)
+          && isTreeEditor(treeId)
+          && isValidPerson(incoming(), personId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'firstName', 'lastName', 'maidenName', 'gender', 'isLiving',
+            'birthDate', 'birthPlace', 'deathDate', 'deathPlace', 'occupation',
+            'bio', 'avatarUrl', 'avatarPhotoId', 'parentIds', 'spouseIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(personId) && isTreeEditor(treeId);
+      }
+
+      // Marriages Subcollection
+      match /marriages/{marriageId} {
+        allow get: if isValidId(treeId) && isValidId(marriageId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(marriageId)
+          && isTreeEditorForCreate(treeId)
+          && isValidMarriage(incoming(), marriageId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(marriageId)
+          && isTreeEditor(treeId)
+          && isValidMarriage(incoming(), marriageId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'spouseAId', 'spouseBId', 'marriageDate', 'marriagePlace', 'status', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(marriageId) && isTreeEditor(treeId);
+      }
+
+      // Photos Subcollection
+      match /photos/{photoId} {
+        allow get: if isValidId(treeId) && isValidId(photoId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(photoId)
+          && isTreeEditorForCreate(treeId)
+          && isValidPhoto(incoming(), photoId, treeId)
+          && incoming().uploadedBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(photoId)
+          && isTreeEditor(treeId)
+          && isValidPhoto(incoming(), photoId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().uploadedBy == existing().uploadedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'dateTaken', 'location', 'taggedPersonIds', 'tags']);
+
+        allow delete: if isValidId(treeId) && isValidId(photoId) && isTreeEditor(treeId);
+      }
+
+      // Citations Subcollection
+      match /citations/{citationId} {
+        allow get: if isValidId(treeId) && isValidId(citationId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(citationId)
+          && isTreeEditorForCreate(treeId)
+          && isValidCitation(incoming(), citationId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(citationId)
+          && isTreeEditor(treeId)
+          && isValidCitation(incoming(), citationId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'repository', 'recordType', 'url', 'confidence', 'notes']);
+
+        allow delete: if isValidId(treeId) && isValidId(citationId) && isTreeEditor(treeId);
+      }
+
+      // Stories Subcollection
+      match /stories/{storyId} {
+        allow get: if isValidId(treeId) && isValidId(storyId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(storyId)
+          && isTreeEditorForCreate(treeId)
+          && isValidStory(incoming(), storyId, treeId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(storyId)
+          && isTreeEditor(treeId)
+          && isValidStory(incoming(), storyId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'era', 'year', 'location', 'summary', 'content', 'coverPhotoUrl', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(storyId) && isTreeEditor(treeId);
+      }
+
+      // Hints Subcollection (Terminal State Locking on accepted/dismissed)
+      match /hints/{hintId} {
+        allow get: if isValidId(treeId) && isValidId(hintId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(hintId)
+          && isTreeEditorForCreate(treeId)
+          && isValidHint(incoming(), hintId, treeId)
+          && incoming().status == 'pending'
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(hintId)
+          && isTreeEditor(treeId)
+          && existing().status == 'pending'
+          && isValidHint(incoming(), hintId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if isValidId(treeId) && isValidId(hintId) && isTreeEditor(treeId);
+      }
+    }
+
+    // 3. DNA Profiles (PII-Free Genetic Matching Directory)
+    match /dnaProfiles/{dnaId} {
+      allow get: if isValidId(dnaId) && isSignedIn() && (existing().discoverable == true || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.discoverable == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isValidId(dnaId)
+        && isVerifiedUser()
+        && isValidDnaProfile(incoming(), dnaId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(dnaId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidDnaProfile(incoming(), dnaId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['kitLabel', 'discoverable', 'haplogroupMtdna', 'haplogroupYdna']);
+
+      allow delete: if isValidId(dnaId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. DNA Match Chats
+    match /dnaChats/{chatId} {
+      allow get: if isValidId(chatId) && isSignedIn() && request.auth.uid in existing().participantIds;
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isValidId(chatId)
+        && isVerifiedUser()
+        && isValidDnaChat(incoming(), chatId)
+        && request.auth.uid in incoming().participantIds
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(chatId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantIds
+        && isValidDnaChat(incoming(), chatId)
+        && incoming().id == existing().id
+        && incoming().participantIds == existing().participantIds
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'updatedAt']);
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(chatId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && exists(/databases/$(database)/documents/dnaChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/dnaChats/$(chatId)).data.participantIds;
+        allow list: if isValidId(chatId)
+          && isSignedIn()
+          && exists(/databases/$(database)/documents/dnaChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/dnaChats/$(chatId)).data.participantIds;
+
+        allow create: if isValidId(chatId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/dnaChats/$(chatId))
+          && request.auth.uid in get(/databases/$(database)/documents/dnaChats/$(chatId)).data.participantIds
+          && isValidDnaChatMessage(incoming(), messageId, chatId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

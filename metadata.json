@@ -1,0 +1,6 @@
+{
+  "name": "Kith & Chronicle",
+  "description": "Modern collaborative family tree, genetic genealogy DNA matching, historical timeline, archival photo studio, and AI-grounded genealogical research workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

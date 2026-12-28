@@ -1,0 +1,843 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII isolated from public reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "FamilyTree": {
+      "title": "FamilyTree",
+      "description": "Collaborative family tree workspace with bounded collaborator list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rootPersonId": { "type": "string", "maxLength": 128 },
+        "memberIds": { "type": "array" },
+        "editorIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "ownerId", "memberIds", "editorIds", "createdAt", "updatedAt"]
+    },
+    "TreeMember": {
+      "title": "TreeMember",
+      "description": "Membership record for a collaborator on a family tree.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] },
+        "inviteCode": { "type": "string", "maxLength": 128 },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "joinedAt"]
+    },
+    "TreeInvite": {
+      "title": "TreeInvite",
+      "description": "Invite link code for adding collaborators to a family tree.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["editor", "viewer"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "treeId", "treeTitle", "role", "active", "createdBy", "createdAt"]
+    },
+    "Person": {
+      "title": "Person",
+      "description": "Individual node within a family tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "maidenName": { "type": "string", "maxLength": 80 },
+        "gender": { "type": "string", "enum": ["male", "female", "other", "unknown"] },
+        "isLiving": { "type": "boolean" },
+        "birthDate": { "type": "string", "maxLength": 40 },
+        "birthPlace": { "type": "string", "maxLength": 140 },
+        "deathDate": { "type": "string", "maxLength": 40 },
+        "deathPlace": { "type": "string", "maxLength": 140 },
+        "occupation": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 4000 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "avatarPhotoId": { "type": "string", "maxLength": 128 },
+        "parentIds": { "type": "array" },
+        "spouseIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "firstName", "lastName", "gender", "isLiving", "parentIds", "spouseIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Marriage": {
+      "title": "Marriage",
+      "description": "Marriage or partnership event between two people in a tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spouseAId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spouseBId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "marriageDate": { "type": "string", "maxLength": 40 },
+        "marriagePlace": { "type": "string", "maxLength": 140 },
+        "status": { "type": "string", "enum": ["married", "divorced", "widowed", "annulled"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "spouseAId", "spouseBId", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Photo": {
+      "title": "Photo",
+      "description": "Uploaded archival or portrait photo with member tagging.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "caption": { "type": "string", "maxLength": 600 },
+        "dateTaken": { "type": "string", "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 140 },
+        "imageData": { "type": "string", "minLength": 1, "maxLength": 360000 },
+        "taggedPersonIds": { "type": "array" },
+        "tags": { "type": "array" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "imageData", "taggedPersonIds", "tags", "uploadedBy", "createdAt"]
+    },
+    "Citation": {
+      "title": "Citation",
+      "description": "Source citation verifying genealogical facts on a person.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "repository": { "type": "string", "maxLength": 160 },
+        "recordType": { "type": "string", "maxLength": 80 },
+        "url": { "type": "string", "maxLength": 500 },
+        "confidence": { "type": "string", "enum": ["primary", "secondary", "unverified"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "title", "confidence", "createdBy", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "Family history narrative or historical milestone.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "era": { "type": "string", "maxLength": 60 },
+        "year": { "type": "number" },
+        "location": { "type": "string", "maxLength": 140 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 12000 },
+        "coverPhotoUrl": { "type": "string", "maxLength": 500 },
+        "linkedPersonIds": { "type": "array" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "year", "content", "linkedPersonIds", "authorId", "authorName", "createdAt", "updatedAt"]
+    },
+    "Hint": {
+      "title": "Hint",
+      "description": "Automated genealogical record hint discovered via modern web APIs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "birthDate": { "type": "string", "maxLength": 40 },
+        "birthPlace": { "type": "string", "maxLength": 140 },
+        "deathDate": { "type": "string", "maxLength": 40 },
+        "deathPlace": { "type": "string", "maxLength": 140 },
+        "sourceTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "recordType": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "dismissed"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "candidateName", "sourceTitle", "status", "createdBy", "createdAt"]
+    },
+    "DnaProfile": {
+      "title": "DnaProfile",
+      "description": "Uploaded DNA kit summary and genetic markers without PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kitLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "provider": { "type": "string", "maxLength": 60 },
+        "snpCount": { "type": "number" },
+        "haplogroupMtdna": { "type": "string", "maxLength": 40 },
+        "haplogroupYdna": { "type": "string", "maxLength": 40 },
+        "topRegion": { "type": "string", "maxLength": 80 },
+        "ethnicityBreakdown": { "type": "object" },
+        "signatureVector": { "type": "array" },
+        "discoverable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "ownerName", "kitLabel", "snpCount", "ethnicityBreakdown", "signatureVector", "discoverable", "createdAt"]
+    },
+    "DnaChat": {
+      "title": "DnaChat",
+      "description": "Direct messaging thread between two DNA match participants.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "object" },
+        "sharedCm": { "type": "number" },
+        "predictedRelation": { "type": "string", "maxLength": 80 },
+        "lastMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participantIds", "participantNames", "sharedCm", "predictedRelation", "createdAt", "updatedAt"]
+    },
+    "DnaChatMessage": {
+      "title": "DnaChatMessage",
+      "description": "Individual message inside a DNA match chat thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "ResearchTask": {
+      "title": "ResearchTask",
+      "description": "Genealogy research to-do or brick-wall tracking task attached to a person.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "status": { "type": "string", "enum": ["open", "done"] },
+        "linkedCitationId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "title", "priority", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AudioMemory": {
+      "title": "AudioMemory",
+      "description": "Recorded or uploaded short oral history voice story attached to a person profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "audioData": { "type": "string", "minLength": 1, "maxLength": 700000 },
+        "mimeType": { "type": "string", "minLength": 5, "maxLength": 80 },
+        "durationSec": { "type": "number" },
+        "transcript": { "type": "string", "maxLength": 6000 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "title", "audioData", "mimeType", "durationSec", "uploadedBy", "createdAt"]
+    },
+    "Heirloom": {
+      "title": "Heirloom",
+      "description": "Cataloged physical family artifact or keepsake with provenance and caretaker details.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["letter", "recipe", "military", "jewelry", "book", "photo", "other"] },
+        "originYear": { "type": "string", "maxLength": 40 },
+        "caretaker": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 140 },
+        "story": { "type": "string", "maxLength": 4000 },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "category", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ProfileComment": {
+      "title": "ProfileComment",
+      "description": "Collaborative research note or discussion comment on a person profile.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "ActivityLogEntry": {
+      "title": "ActivityLogEntry",
+      "description": "Append-only collaborator activity log entry for a family tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "personId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "actorId", "actorName", "action", "summary", "createdAt"]
+    },
+    "DnaBranchLink": {
+      "title": "DnaBranchLink",
+      "description": "Link between a DNA match and an ancestor or branch in the family tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matchName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sharedCm": { "type": "number" },
+        "side": { "type": "string", "enum": ["paternal", "maternal", "both", "unknown"] },
+        "predictedRelation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "matchName", "sharedCm", "side", "predictedRelation", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyRecipe": {
+      "title": "FamilyRecipe",
+      "description": "Passed-down heritage family recipe with optional photo of the recipe card.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["appetizer", "main", "side", "bread", "dessert", "drink", "sauce", "other"] },
+        "ingredients": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "originYear": { "type": "string", "maxLength": 40 },
+        "tradition": { "type": "string", "maxLength": 1000 },
+        "servings": { "type": "string", "maxLength": 40 },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "category", "ingredients", "instructions", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "BurialRecord": {
+      "title": "BurialRecord",
+      "description": "Cemetery, plot, headstone inscription, and gravestone photo for a deceased relative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cemeteryName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "cemeteryLocation": { "type": "string", "maxLength": 140 },
+        "plotInfo": { "type": "string", "maxLength": 120 },
+        "burialDate": { "type": "string", "maxLength": 40 },
+        "inscription": { "type": "string", "maxLength": 1200 },
+        "isVeteran": { "type": "boolean" },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "cemeteryName", "isVeteran", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MilitaryRecord": {
+      "title": "MilitaryRecord",
+      "description": "Military service history record linked to an ancestor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conflict": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "rank": { "type": "string", "maxLength": 100 },
+        "unit": { "type": "string", "maxLength": 140 },
+        "serviceDates": { "type": "string", "maxLength": 80 },
+        "stations": { "type": "string", "maxLength": 200 },
+        "medals": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "conflict", "branch", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyEvent": {
+      "title": "FamilyEvent",
+      "description": "Planned family reunion, memorial, or milestone celebration with collaborator RSVPs and checklist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "eventType": { "type": "string", "enum": ["reunion", "birthday", "anniversary", "memorial", "holiday", "other"] },
+        "eventDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "rsvps": { "type": "object" },
+        "checklist": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "eventType", "eventDate", "rsvps", "checklist", "createdBy", "createdAt", "updatedAt"]
+    },
+    "HealthTrait": {
+      "title": "HealthTrait",
+      "description": "Private family health note, hereditary condition, trait, or longevity record linked to a relative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["condition", "allergy", "trait", "blood_type", "longevity", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "details": { "type": "string", "maxLength": 1500 },
+        "ageOfOnset": { "type": "string", "maxLength": 40 },
+        "inherited": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "category", "title", "inherited", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TimeCapsule": {
+      "title": "TimeCapsule",
+      "description": "Future-dated family letter or milestone memory sealed until its unlock date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "milestone": { "type": "string", "maxLength": 120 },
+        "unlockDate": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "linkedPersonIds": { "type": "array" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "recipientName", "unlockDate", "message", "linkedPersonIds", "authorId", "authorName", "createdAt", "updatedAt"]
+    },
+    "FamilyResidence": {
+      "title": "FamilyResidence",
+      "description": "Historic family home, farm, homestead, or address linked to relatives.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "address": { "type": "string", "maxLength": 200 },
+        "cityRegion": { "type": "string", "maxLength": 140 },
+        "yearsLived": { "type": "string", "maxLength": 60 },
+        "homeType": { "type": "string", "enum": ["house", "farm", "apartment", "ranch", "homestead", "other"] },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "label", "homeType", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ImmigrationVoyage": {
+      "title": "ImmigrationVoyage",
+      "description": "Immigration voyage, ship manifest, crossing dates, and naturalization notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "shipOrRoute": { "type": "string", "maxLength": 140 },
+        "departurePort": { "type": "string", "maxLength": 140 },
+        "arrivalPort": { "type": "string", "maxLength": 140 },
+        "departureDate": { "type": "string", "maxLength": 40 },
+        "arrivalDate": { "type": "string", "maxLength": 40 },
+        "naturalizationDate": { "type": "string", "maxLength": 40 },
+        "manifestNotes": { "type": "string", "maxLength": 2000 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyTradition": {
+      "title": "FamilyTradition",
+      "description": "Recurring family custom, holiday ritual, saying, or heritage tradition.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["holiday", "saying", "ritual", "music", "craft", "other"] },
+        "seasonOrOccasion": { "type": "string", "maxLength": 100 },
+        "originBranch": { "type": "string", "maxLength": 120 },
+        "story": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "category", "story", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "OralInterview": {
+      "title": "OralInterview",
+      "description": "Guided oral history Q&A response saved for a relative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "promptCategory": { "type": "string", "enum": ["childhood", "family_lore", "traditions", "work_life", "wisdom", "other"] },
+        "question": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "interviewDate": { "type": "string", "maxLength": 40 },
+        "interviewerName": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "promptCategory", "question", "answer", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyContact": {
+      "title": "FamilyContact",
+      "description": "Private contact directory entry for living relatives within a tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationshipNote": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "mailingAddress": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "fullName", "createdBy", "createdAt", "updatedAt"]
+    },
+    "NewspaperClipping": {
+      "title": "NewspaperClipping",
+      "description": "Archived newspaper clipping, obituary, wedding notice, or birth announcement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "clippingType": { "type": "string", "enum": ["obituary", "wedding", "birth", "article", "other"] },
+        "publication": { "type": "string", "maxLength": 140 },
+        "publishDate": { "type": "string", "maxLength": 40 },
+        "transcript": { "type": "string", "maxLength": 6000 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "linkedPersonIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "clippingType", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CareerMilestone": {
+      "title": "CareerMilestone",
+      "description": "Education, graduation, apprenticeship, career, or award milestone linked to a relative.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "milestoneType": { "type": "string", "enum": ["school", "degree", "apprenticeship", "job", "business", "award", "other"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "institution": { "type": "string", "maxLength": 160 },
+        "yearRange": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 140 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "personId", "milestoneType", "title", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ArchiveSearchLog": {
+      "title": "ArchiveSearchLog",
+      "description": "Research log entry tracking repositories searched and negative searches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "personId": { "type": "string", "maxLength": 128 },
+        "repository": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "searchQuery": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "searchDate": { "type": "string", "maxLength": 40 },
+        "outcome": { "type": "string", "enum": ["found", "not_found", "in_progress", "needs_followup"] },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "repository", "searchQuery", "outcome", "createdBy", "createdAt", "updatedAt"]
+    },
+    "EstateRecord": {
+      "title": "EstateRecord",
+      "description": "Wills, probate files, land deeds, trusts, and household estate inventories linked to relatives.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "recordType": { "type": "string", "enum": ["will", "deed", "probate", "inventory", "trust", "other"] },
+        "recordDate": { "type": "string", "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 140 },
+        "valueNote": { "type": "string", "maxLength": 120 },
+        "transcript": { "type": "string", "maxLength": 6000 },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "linkedPersonIds": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "title", "recordType", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyPet": {
+      "title": "FamilyPet",
+      "description": "Beloved family pets and companion animals across generations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "species": { "type": "string", "enum": ["dog", "cat", "horse", "bird", "farm", "other"] },
+        "breed": { "type": "string", "maxLength": 80 },
+        "yearsLived": { "type": "string", "maxLength": 60 },
+        "story": { "type": "string", "maxLength": 2000 },
+        "imageData": { "type": "string", "maxLength": 360000 },
+        "linkedPersonIds": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "name", "species", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "FamilyLandmark": {
+      "title": "FamilyLandmark",
+      "description": "Meaningful towns, churches, schools, farms, courthouses, and gathering spots linked to relatives.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "treeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "placeType": { "type": "string", "enum": ["town", "church", "school", "farm", "courthouse", "gathering", "other"] },
+        "location": { "type": "string", "maxLength": 140 },
+        "eraYears": { "type": "string", "maxLength": 60 },
+        "story": { "type": "string", "maxLength": 2500 },
+        "linkedPersonIds": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "treeId", "name", "placeType", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents strictly accessible only by the owner."
+    },
+    "/trees/{treeId}": {
+      "schema": { "$ref": "#/entities/FamilyTree" },
+      "description": "Collaborative family tree root documents."
+    },
+    "/trees/{treeId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/TreeMember" },
+      "description": "Collaborator membership records per tree."
+    },
+    "/trees/{treeId}/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/TreeInvite" },
+      "description": "Shareable invite codes for joining a collaborative tree."
+    },
+    "/trees/{treeId}/people/{personId}": {
+      "schema": { "$ref": "#/entities/Person" },
+      "description": "Individual family members in a tree."
+    },
+    "/trees/{treeId}/marriages/{marriageId}": {
+      "schema": { "$ref": "#/entities/Marriage" },
+      "description": "Marriage and partnership details between family members."
+    },
+    "/trees/{treeId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/Photo" },
+      "description": "Uploaded archival and profile photographs with tagged members."
+    },
+    "/trees/{treeId}/citations/{citationId}": {
+      "schema": { "$ref": "#/entities/Citation" },
+      "description": "Source citations verifying tree records."
+    },
+    "/trees/{treeId}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Family history narratives and historical milestones."
+    },
+    "/trees/{treeId}/hints/{hintId}": {
+      "schema": { "$ref": "#/entities/Hint" },
+      "description": "Automated genealogical record hints."
+    },
+    "/trees/{treeId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ResearchTask" },
+      "description": "Research to-do list and brick-wall tracking tasks per person."
+    },
+    "/trees/{treeId}/audioMemories/{audioId}": {
+      "schema": { "$ref": "#/entities/AudioMemory" },
+      "description": "Short oral history audio recordings and optional transcripts per person."
+    },
+    "/trees/{treeId}/heirlooms/{heirloomId}": {
+      "schema": { "$ref": "#/entities/Heirloom" },
+      "description": "Physical family keepsakes, heirlooms, and artifacts linked to relatives."
+    },
+    "/trees/{treeId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ProfileComment" },
+      "description": "Collaborative discussion comments attached to individual profiles."
+    },
+    "/trees/{treeId}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLogEntry" },
+      "description": "Append-only tree activity feed tracking collaborator updates."
+    },
+    "/trees/{treeId}/dnaLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/DnaBranchLink" },
+      "description": "Links between autosomal DNA matches and family tree branches."
+    },
+    "/trees/{treeId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/FamilyRecipe" },
+      "description": "Heritage family recipes with ingredients, directions, and optional card photos."
+    },
+    "/trees/{treeId}/burials/{burialId}": {
+      "schema": { "$ref": "#/entities/BurialRecord" },
+      "description": "Cemetery, plot, headstone inscription, and burial records linked to relatives."
+    },
+    "/trees/{treeId}/militaryRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/MilitaryRecord" },
+      "description": "Military service records and roll-of-honor entries linked to relatives."
+    },
+    "/trees/{treeId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/FamilyEvent" },
+      "description": "Collaborative family reunions and milestone event plans with RSVPs and checklists."
+    },
+    "/trees/{treeId}/healthTraits/{traitId}": {
+      "schema": { "$ref": "#/entities/HealthTrait" },
+      "description": "Private family health conditions, traits, allergies, and longevity notes linked to relatives."
+    },
+    "/trees/{treeId}/timeCapsules/{capsuleId}": {
+      "schema": { "$ref": "#/entities/TimeCapsule" },
+      "description": "Future-dated family time capsule letters addressed to upcoming milestones."
+    },
+    "/trees/{treeId}/residences/{residenceId}": {
+      "schema": { "$ref": "#/entities/FamilyResidence" },
+      "description": "Historic family homes, farms, and addresses across decades."
+    },
+    "/trees/{treeId}/voyages/{voyageId}": {
+      "schema": { "$ref": "#/entities/ImmigrationVoyage" },
+      "description": "Immigration voyages, ship crossings, ports, and naturalization notes."
+    },
+    "/trees/{treeId}/traditions/{traditionId}": {
+      "schema": { "$ref": "#/entities/FamilyTradition" },
+      "description": "Family customs, holiday rituals, sayings, and recurring traditions."
+    },
+    "/trees/{treeId}/interviews/{interviewId}": {
+      "schema": { "$ref": "#/entities/OralInterview" },
+      "description": "Guided oral history interview questions and saved family responses."
+    },
+    "/trees/{treeId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/FamilyContact" },
+      "description": "Private contact directory entries for living relatives."
+    },
+    "/trees/{treeId}/clippings/{clippingId}": {
+      "schema": { "$ref": "#/entities/NewspaperClipping" },
+      "description": "Archived newspaper clippings, obituaries, and announcements."
+    },
+    "/trees/{treeId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/CareerMilestone" },
+      "description": "Education, graduation, and career milestones linked to relatives."
+    },
+    "/trees/{treeId}/searchLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ArchiveSearchLog" },
+      "description": "Research log entries tracking archive searches and negative results."
+    },
+    "/trees/{treeId}/estates/{estateId}": {
+      "schema": { "$ref": "#/entities/EstateRecord" },
+      "description": "Historical wills, land deeds, probate files, trusts, and estate inventories."
+    },
+    "/trees/{treeId}/pets/{petId}": {
+      "schema": { "$ref": "#/entities/FamilyPet" },
+      "description": "Family pets and companion animals across generations."
+    },
+    "/trees/{treeId}/landmarks/{landmarkId}": {
+      "schema": { "$ref": "#/entities/FamilyLandmark" },
+      "description": "Meaningful towns, churches, schools, farms, courthouses, and gathering places."
+    },
+    "/dnaProfiles/{dnaId}": {
+      "schema": { "$ref": "#/entities/DnaProfile" },
+      "description": "Uploaded DNA kit summaries for relative matching (PII-free)."
+    },
+    "/dnaChats/{chatId}": {
+      "schema": { "$ref": "#/entities/DnaChat" },
+      "description": "Direct messaging threads between matched DNA kit owners."
+    },
+    "/dnaChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DnaChatMessage" },
+      "description": "Chat messages within a DNA match conversation."
+    }
+  }
+}

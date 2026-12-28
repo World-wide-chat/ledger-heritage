@@ -1,0 +1,175 @@
+import { jsPDF } from 'jspdf';
+import {
+  buildFamilyCalendarEvents,
+  parseMonthDayYear,
+} from './calendarUtils';
+import type { FamilyEvent, Marriage, Person } from '../types';
+
+const MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function slug(str: string): string {
+  return (
+    str
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'heritage-ledger'
+  );
+}
+
+/**
+ * Exports a clean printable 12-month family calendar PDF listing every birthday,
+ * anniversary, remembrance date, and planned reunion/gathering.
+ */
+export function exportFamilyCalendarPdf(
+  treeTitle: string,
+  people: Person[],
+  marriages: Marriage[],
+  plannedEvents: FamilyEvent[] = []
+): void {
+  const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 44;
+  const maxW = pageW - margin * 2;
+  let y = margin;
+
+  const year = new Date().getFullYear();
+  const recurring = buildFamilyCalendarEvents(people, marriages, new Date());
+
+  const itemsByMonth = new Map<number, Array<{ day: number; label: string; detail: string }>>();
+  for (let m = 1; m <= 12; m++) itemsByMonth.set(m, []);
+
+  recurring.forEach((ev) => {
+    const tag =
+      ev.kind === 'birthday'
+        ? 'Birthday'
+        : ev.kind === 'anniversary'
+        ? 'Anniversary'
+        : 'Remembrance';
+    const detail = [tag, ev.subtitle].filter(Boolean).join(' · ');
+    itemsByMonth.get(ev.month)?.push({ day: ev.day, label: ev.title, detail });
+  });
+
+  plannedEvents.forEach((fe) => {
+    const parsed = parseMonthDayYear(fe.eventDate);
+    if (!parsed) return;
+    itemsByMonth.get(parsed.month)?.push({
+      day: parsed.day,
+      label: fe.title,
+      detail: [
+        fe.eventType.charAt(0).toUpperCase() + fe.eventType.slice(1),
+        fe.location || '',
+        parsed.year ? String(parsed.year) : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    });
+  });
+
+  const ensureSpace = (needed = 28) => {
+    if (y + needed > pageH - margin) {
+      doc.addPage();
+      y = margin;
+    }
+  };
+
+  doc.setFillColor(6, 78, 59);
+  doc.rect(0, 0, pageW, 12, 'F');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(113, 113, 122);
+  doc.text(`${treeTitle} · Printable Annual Family Calendar`, margin, y);
+  y += 22;
+
+  doc.setFont('times', 'bold');
+  doc.setFontSize(22);
+  doc.setTextColor(24, 24, 27);
+  doc.text(`${year} Family Dates & Milestones`, margin, y);
+  y += 16;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(82, 82, 91);
+  doc.text(
+    'Birthdays, anniversaries, remembrance dates, and planned gatherings organized month by month.',
+    margin,
+    y
+  );
+  y += 20;
+
+  // 2-column compact month layout
+  const colGap = 24;
+  const colW = (maxW - colGap) / 2;
+
+  for (let m = 1; m <= 12; m += 2) {
+    const leftList = (itemsByMonth.get(m) || []).sort((a, b) => a.day - b.day);
+    const rightList = (itemsByMonth.get(m + 1) || []).sort((a, b) => a.day - b.day);
+    const maxRows = Math.max(leftList.length, rightList.length, 1);
+    const estHeight = 28 + maxRows * 26 + 14;
+    ensureSpace(estHeight);
+
+    const drawMonth = (monthNum: number, list: typeof leftList, x: number) => {
+      let cy = y;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(6, 78, 59);
+      doc.text(MONTHS[monthNum - 1].toUpperCase(), x, cy);
+      cy += 4;
+      doc.setDrawColor(209, 213, 219);
+      doc.setLineWidth(0.75);
+      doc.line(x, cy, x + colW, cy);
+      cy += 13;
+
+      if (list.length === 0) {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(8.5);
+        doc.setTextColor(161, 161, 170);
+        doc.text('No recorded dates', x, cy);
+        return cy + 16;
+      }
+
+      list.forEach((item) => {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.8);
+        doc.setTextColor(24, 24, 27);
+        const dayStr = `${item.day}`.padStart(2, '0');
+        const label = doc.splitTextToSize(`${dayStr}  ${item.label}`, colW - 4)[0] || item.label;
+        doc.text(label, x, cy);
+        cy += 10.5;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.6);
+        doc.setTextColor(113, 113, 122);
+        const detail = doc.splitTextToSize(item.detail, colW - 20)[0] || item.detail;
+        doc.text(detail, x + 16, cy);
+        cy += 14;
+      });
+      return cy;
+    };
+
+    const endLeft = drawMonth(m, leftList, margin);
+    const endRight = drawMonth(m + 1, rightList, margin + colW + colGap);
+    y = Math.max(endLeft, endRight) + 12;
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(161, 161, 170);
+    doc.text(
+      `Generated by Heritage Ledger · ${new Date().toLocaleDateString()} · Page ${i} of ${totalPages}`,
+      pageW / 2,
+      pageH - 22,
+      { align: 'center' }
+    );
+  }
+
+  doc.save(`${slug(treeTitle)}-family-calendar-${year}.pdf`);
+}
