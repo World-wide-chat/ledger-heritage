@@ -1,26 +1,21 @@
-import 'dotenv/config';
 import express from 'express';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const geminiApiKey = process.env.GEMINI_API_KEY;
+const ai = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : undefined;
 
-const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
-
-// Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+const audioAi = geminiApiKey
+  ? new GoogleGenAI({
+      apiKey: geminiApiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    })
+  : undefined;
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -431,9 +426,43 @@ async function fetchPublicWebApis(
   return results;
 }
 
-async function createApp() {
+function workerJsonBodyParser(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  if (!req.is('application/json')) {
+    req.body = {};
+    next();
+    return;
+  }
+
+  const maxBytes = 2 * 1024 * 1024;
+  let rawBody = '';
+  let size = 0;
+  req.setEncoding('utf8');
+  req.on('data', (chunk: string) => {
+    size += Buffer.byteLength(chunk, 'utf8');
+    if (size <= maxBytes) rawBody += chunk;
+  });
+  req.on('end', () => {
+    if (size > maxBytes) {
+      res.status(413).json({ error: 'Request body is too large.' });
+      return;
+    }
+    try {
+      req.body = rawBody ? JSON.parse(rawBody) : {};
+      next();
+    } catch {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+  });
+  req.on('error', next);
+}
+
+export function createApp(options: { workerMode?: boolean } = {}) {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(options.workerMode ? workerJsonBodyParser : express.json({ limit: '2mb' }));
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -512,7 +541,7 @@ async function createApp() {
       .filter(Boolean)
       .join('\n');
 
-    if (!process.env.GEMINI_API_KEY) {
+    if (!ai) {
       geminiError = 'GEMINI_API_KEY is not configured in Secrets.';
       skipParseStep = true;
     } else {
@@ -575,7 +604,7 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
     let researchBrief = '';
     let suggestedQueries: string[] = [];
 
-    if (!skipParseStep && process.env.GEMINI_API_KEY && (groundedFindings || publicRecords.length > 0)) {
+    if (!skipParseStep && ai && (groundedFindings || publicRecords.length > 0)) {
       try {
         const parseInteraction = await withTimeout(
           ai.interactions.create({
@@ -703,7 +732,7 @@ STRICT RULE: Exclude any record whose sourceUrl contains "familysearch.org". Onl
 
   // Dedicated Genealogy & DNA Interpretation AI Chat Assistant
   app.post('/api/ai/genealogy-chat', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!ai) {
       return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
     }
 
@@ -769,7 +798,7 @@ ${String(dnaContext).slice(0, 2500)}`;
 
   // Family Story Narrative Drafter (turns verified tree facts into editorial chronicle prose)
   app.post('/api/ai/draft-story', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!ai) {
       return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
     }
 
@@ -807,7 +836,7 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
 
   // Oral History Audio Transcription using gemini-3.5-transcribe on v1beta
   app.post('/api/ai/transcribe-audio', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!audioAi) {
       return res.status(500).json({ error: 'GEMINI_API_KEY is not configured in Secrets.' });
     }
 
@@ -890,24 +919,5 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
     return next(err);
   });
 
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  }
-
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Heritage Ledger server running on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
-
-createApp();

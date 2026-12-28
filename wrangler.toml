@@ -1,0 +1,12 @@
+name = "ledger-heritage"
+main = "worker.ts"
+compatibility_date = "2025-09-03"
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
+
+[alias]
+"body-parser" = "./cloudflare/body-parser-shim.cjs"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
