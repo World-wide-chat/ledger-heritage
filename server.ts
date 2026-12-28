@@ -2922,6 +2922,74 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: proxy person search via GET /platform/tree/search
+  app.get('/api/familysearch/tree/search', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const queryParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(req.query)) {
+      if (typeof val === 'string' && val.trim()) {
+        queryParams.set(key, val.trim().slice(0, 200));
+      }
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const searchResp = await fetch(
+        `${apiBase}/platform/tree/search?${queryParams.toString()}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-gedcomx-atom+json, application/json',
+          },
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+
+      if (searchResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (searchResp.status === 404 || searchResp.status === 410) {
+        return res.status(searchResp.status).json({
+          error: 'No matching tree search results were found.',
+        });
+      }
+      if (!searchResp.ok) {
+        return res.status(searchResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch tree search returned HTTP ${searchResp.status}.`,
+        });
+      }
+
+      const rawText = await searchResp.text();
+      let parsedData: unknown = {};
+      try {
+        parsedData = JSON.parse(rawText);
+      } catch {
+        parsedData = { rawAtom: rawText };
+      }
+
+      return res.json({
+        query: Object.fromEntries(queryParams.entries()),
+        results: parsedData,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to search FamilySearch tree persons.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
