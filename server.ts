@@ -677,6 +677,47 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   );
 
+  async function resolveCurrentTreePersonId(
+    apiBase: string,
+    accessToken: string
+  ): Promise<{ personId: string; unauthorized?: boolean }> {
+    const curResp = await fetch(`${apiBase}/platform/tree/current-person`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/x-gedcomx-v1+json, application/json',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (curResp.status === 401) {
+      return { personId: '', unauthorized: true };
+    }
+
+    const entityIdHeader =
+      curResp.headers.get('x-entity-id') || curResp.headers.get('x-entity-forwarded-id');
+    if (entityIdHeader && entityIdHeader.trim()) {
+      return { personId: entityIdHeader.trim() };
+    }
+
+    const locationHeader = curResp.headers.get('location') || '';
+    const locMatch = locationHeader.match(/\/persons\/([^/?#]+)/i);
+    if (locMatch?.[1]) {
+      return { personId: decodeURIComponent(locMatch[1]) };
+    }
+
+    if (curResp.ok) {
+      const curData = (await curResp.json()) as {
+        persons?: Array<{ id?: string }>;
+      };
+      const id = curData.persons?.[0]?.id || '';
+      if (id) return { personId: id };
+    }
+
+    return { personId: '' };
+  }
+
   // FamilySearch OAuth 2.0 connection status & user profile lookup
   app.get('/api/familysearch/auth/status', async (req, res) => {
     const configured = Boolean(process.env['FAMILYSEARCH_CLIENT_ID']?.trim());
@@ -684,42 +725,60 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
     let session = getFamilySearchSession(sid);
 
-    if (session && !session.user) {
+    if (session && (!session.user || !session.user.personId)) {
+      const apiBase = getFamilySearchApiBase();
+      let summary: FamilySearchUserSummary = { ...(session.user ?? {}) };
       try {
-        const userResp = await fetch(`${getFamilySearchApiBase()}/platform/users/current`, {
-          headers: {
-            Authorization: `Bearer ${session.accessToken}`,
-            Accept: 'application/x-fs-v1+json, application/json',
-          },
-          signal: AbortSignal.timeout(7000),
-        });
-        if (userResp.status === 401) {
-          deleteFamilySearchSession(sid);
-          res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
-          session = null;
-        } else if (userResp.ok) {
-          const userData = (await userResp.json()) as {
-            users?: Array<{
-              id?: string;
-              contactName?: string;
-              displayName?: string;
-              email?: string;
-              personId?: string;
-              treeUserId?: string;
-            }>;
-          };
-          const u = userData.users?.[0];
-          if (u) {
-            const summary: FamilySearchUserSummary = {
-              id: u.id,
-              contactName: u.contactName,
-              displayName: u.displayName || u.contactName,
-              email: u.email,
-              personId: u.personId,
-              treeUserId: u.treeUserId,
+        if (!session.user) {
+          const userResp = await fetch(`${apiBase}/platform/users/current`, {
+            headers: {
+              Authorization: `Bearer ${session.accessToken}`,
+              Accept: 'application/x-fs-v1+json, application/json',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (userResp.status === 401) {
+            deleteFamilySearchSession(sid);
+            res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+            session = null;
+          } else if (userResp.ok) {
+            const userData = (await userResp.json()) as {
+              users?: Array<{
+                id?: string;
+                contactName?: string;
+                displayName?: string;
+                email?: string;
+                personId?: string;
+                treeUserId?: string;
+              }>;
             };
-            updateFamilySearchSessionUser(sid!, summary);
+            const u = userData.users?.[0];
+            if (u) {
+              summary = {
+                id: u.id,
+                contactName: u.contactName,
+                displayName: u.displayName || u.contactName,
+                email: u.email,
+                personId: u.personId,
+                treeUserId: u.treeUserId,
+              };
+            }
           }
+        }
+
+        if (session && !summary.personId) {
+          const resolved = await resolveCurrentTreePersonId(apiBase, session.accessToken);
+          if (resolved.unauthorized) {
+            deleteFamilySearchSession(sid);
+            res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+            session = null;
+          } else if (resolved.personId) {
+            summary.personId = resolved.personId;
+          }
+        }
+
+        if (session && sid && Object.keys(summary).length > 0) {
+          updateFamilySearchSessionUser(sid, summary);
         }
       } catch {
         // Keep session active if profile lookup briefly times out
@@ -734,6 +793,1564 @@ export function createApp(options: { workerMode?: boolean } = {}) {
       redirectUri: getFamilySearchRedirectUri(options.workerMode),
       user: session?.user ?? null,
     });
+  });
+
+  // FamilySearch Read API: resolve authenticated user's current Tree person profile
+  app.get('/api/familysearch/current-person', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const resolved = await resolveCurrentTreePersonId(apiBase, session.accessToken);
+      if (resolved.unauthorized) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (!resolved.personId) {
+        return res.status(404).json({
+          error: 'No FamilySearch Tree person profile was returned for this account.',
+        });
+      }
+
+      if (sid && session.user?.personId !== resolved.personId) {
+        updateFamilySearchSessionUser(sid, {
+          ...(session.user ?? {}),
+          personId: resolved.personId,
+        });
+      }
+
+      const personResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(resolved.personId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json, application/x-gedcomx-v1+json, application/json',
+          },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (personResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (!personResp.ok) {
+        return res.status(personResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch person lookup returned HTTP ${personResp.status}.`,
+        });
+      }
+
+      const data = (await personResp.json()) as { persons?: unknown[] };
+      return res.json({
+        personId: resolved.personId,
+        person: data.persons?.[0] ?? null,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to resolve FamilySearch current person.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: read persons via /platform/tree/persons with application/x-fs-v1+json
+  app.get('/api/familysearch/persons', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const rawPids = typeof req.query['pids'] === 'string' ? req.query['pids'] : '';
+    const pidList = rawPids
+      .split(',')
+      .map((id) => id.trim())
+      .filter((id) => /^[A-Za-z0-9-]+$/.test(id))
+      .slice(0, 25);
+
+    const apiBase = getFamilySearchApiBase();
+    const targetUrl =
+      pidList.length > 0
+        ? `${apiBase}/platform/tree/persons?pids=${encodeURIComponent(pidList.join(','))}`
+        : `${apiBase}/platform/tree/persons`;
+
+    try {
+      const personsResp = await fetch(targetUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          Accept: 'application/x-fs-v1+json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (personsResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (!personsResp.ok) {
+        return res.status(personsResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch persons lookup returned HTTP ${personsResp.status}.`,
+        });
+      }
+
+      const data = (await personsResp.json()) as {
+        persons?: unknown[];
+        relationships?: unknown[];
+        sourceDescriptions?: unknown[];
+      };
+      return res.json({
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to read FamilySearch tree persons.',
+      });
+    }
+  });
+
+  function sanitizeGedcomXPerson(raw: unknown): Record<string, unknown> | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    const living = typeof obj['living'] === 'boolean' ? obj['living'] : true;
+    const out: Record<string, unknown> = { living };
+
+    if (typeof obj['id'] === 'string' && /^[A-Za-z0-9-]+$/.test(obj['id'].trim())) {
+      out['id'] = obj['id'].trim().slice(0, 64);
+    }
+
+    const genderObj = obj['gender'] as { type?: unknown } | undefined;
+    if (genderObj && typeof genderObj.type === 'string') {
+      const gt = genderObj.type.trim();
+      if (
+        gt === 'http://gedcomx.org/Male' ||
+        gt === 'http://gedcomx.org/Female' ||
+        gt === 'http://gedcomx.org/Unknown'
+      ) {
+        out['gender'] = { type: gt };
+      }
+    }
+
+    if (Array.isArray(obj['names']) && obj['names'].length > 0) {
+      const firstNameEntry = obj['names'][0] as {
+        type?: unknown;
+        nameForms?: Array<{ fullText?: unknown }>;
+      };
+      const fullText = String(firstNameEntry?.nameForms?.[0]?.fullText ?? '').trim().slice(0, 160);
+      if (fullText) {
+        out['names'] = [
+          {
+            type: 'http://gedcomx.org/BirthName',
+            nameForms: [{ fullText }],
+          },
+        ];
+      }
+    }
+
+    if (Array.isArray(obj['facts']) && obj['facts'].length > 0) {
+      const cleanFacts: Array<Record<string, unknown>> = [];
+      for (const f of obj['facts'].slice(0, 4)) {
+        if (!f || typeof f !== 'object') continue;
+        const fObj = f as {
+          type?: unknown;
+          date?: { original?: unknown };
+          place?: { original?: unknown };
+        };
+        const fType = String(fObj.type ?? '').trim();
+        if (
+          fType !== 'http://gedcomx.org/Birth' &&
+          fType !== 'http://gedcomx.org/Death'
+        ) {
+          continue;
+        }
+        const factPayload: Record<string, unknown> = { type: fType };
+        const dateOrig = String(fObj.date?.original ?? '').trim().slice(0, 60);
+        const placeOrig = String(fObj.place?.original ?? '').trim().slice(0, 160);
+        if (dateOrig) factPayload['date'] = { original: dateOrig };
+        if (placeOrig) factPayload['place'] = { original: placeOrig };
+        if (dateOrig || placeOrig) cleanFacts.push(factPayload);
+      }
+      if (cleanFacts.length > 0) out['facts'] = cleanFacts;
+    }
+
+    const attrObj = obj['attribution'] as { changeMessage?: unknown } | undefined;
+    if (attrObj && typeof attrObj.changeMessage === 'string' && attrObj.changeMessage.trim()) {
+      out['attribution'] = { changeMessage: attrObj.changeMessage.trim().slice(0, 500) };
+    }
+
+    return out;
+  }
+
+  function buildSanitizedPersonsList(
+    body: Record<string, unknown>,
+    forcedPid?: string
+  ): Array<Record<string, unknown>> {
+    let personsPayload: Array<Record<string, unknown>> = [];
+    if (Array.isArray(body['persons'])) {
+      personsPayload = body['persons']
+        .slice(0, 5)
+        .map(sanitizeGedcomXPerson)
+        .filter((p): p is Record<string, unknown> => p !== null);
+    } else if (typeof body['living'] === 'boolean' || typeof body['firstName'] === 'string') {
+      const living = typeof body['living'] === 'boolean' ? body['living'] : true;
+      const fullName = `${String(body['firstName'] ?? '').trim()} ${String(body['lastName'] ?? '').trim()}`.trim();
+      const genderStr = String(body['gender'] ?? '').toLowerCase();
+      const genderType =
+        genderStr === 'male'
+          ? 'http://gedcomx.org/Male'
+          : genderStr === 'female'
+          ? 'http://gedcomx.org/Female'
+          : 'http://gedcomx.org/Unknown';
+
+      const built: Record<string, unknown> = {
+        living,
+        gender: { type: genderType },
+      };
+      if (fullName) {
+        built['names'] = [
+          {
+            type: 'http://gedcomx.org/BirthName',
+            nameForms: [{ fullText: fullName.slice(0, 160) }],
+          },
+        ];
+      }
+      const reason = String(body['reason'] ?? '').trim().slice(0, 500);
+      if (reason) {
+        built['attribution'] = { changeMessage: reason };
+      }
+      personsPayload = [built];
+    }
+
+    if (forcedPid && personsPayload.length > 0) {
+      personsPayload[0] = { ...personsPayload[0], id: forcedPid };
+    }
+    return personsPayload;
+  }
+
+  // FamilySearch Write API: create person(s) via POST /platform/tree/persons (Origin + cookie session protected)
+  app.post('/api/familysearch/persons', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const personsPayload = buildSanitizedPersonsList(body);
+
+    if (personsPayload.length === 0) {
+      return res.status(400).json({
+        error: 'Provide a valid persons array or living/name fields.',
+      });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const createResp = await fetch(`${apiBase}/platform/tree/persons`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/x-gedcomx-v1+json',
+          Accept: 'application/x-fs-v1+json, application/x-gedcomx-v1+json, application/json',
+        },
+        body: JSON.stringify({ persons: personsPayload }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (createResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+
+      const rawText = await createResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!createResp.ok) {
+        return res.status(createResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person creation returned HTTP ${createResp.status}.`,
+        });
+      }
+
+      const location = createResp.headers.get('location') || '';
+      const entityId =
+        createResp.headers.get('x-entity-id') ||
+        location.match(/\/persons\/([^/?#]+)/i)?.[1] ||
+        '';
+
+      return res.status(createResp.status === 201 ? 201 : 200).json({
+        ok: true,
+        personId: entityId,
+        location,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to create FamilySearch tree person.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: check person existence & cache headers via HEAD /platform/tree/persons/:pid
+  // Must be registered BEFORE app.get('/api/familysearch/persons/:pid') so Express routes HEAD here.
+  app.head('/api/familysearch/persons/:pid', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).end();
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).end();
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/x-gedcomx-v1+json, application/json',
+    };
+    const ifNoneMatch =
+      typeof req.headers['if-none-match'] === 'string'
+        ? req.headers['if-none-match'].replace(/[\r\n]+/g, '').trim().slice(0, 200)
+        : '';
+    const ifModifiedSince =
+      typeof req.headers['if-modified-since'] === 'string'
+        ? req.headers['if-modified-since'].replace(/[\r\n]+/g, '').trim().slice(0, 100)
+        : '';
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    if (ifModifiedSince) headers['If-Modified-Since'] = ifModifiedSince;
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const headResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}`,
+        {
+          method: 'HEAD',
+          headers,
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+
+      if (headResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).end();
+      }
+
+      const safeHeaderNames: Array<[string, string]> = [
+        ['etag', 'ETag'],
+        ['last-modified', 'Last-Modified'],
+        ['cache-control', 'Cache-Control'],
+        ['allow', 'Allow'],
+        ['x-entity-id', 'X-Entity-Id'],
+        ['content-type', 'Content-Type'],
+        ['vary', 'Vary'],
+      ];
+      for (const [srcName, dstName] of safeHeaderNames) {
+        const val = headResp.headers.get(srcName);
+        if (val) {
+          res.setHeader(dstName, val.replace(/[\r\n]+/g, '').slice(0, 500));
+        }
+      }
+
+      if (
+        headResp.status === 304 ||
+        headResp.status === 403 ||
+        headResp.status === 404 ||
+        headResp.status === 410
+      ) {
+        return res.status(headResp.status).end();
+      }
+      if (!headResp.ok) {
+        return res.status(400).end();
+      }
+
+      return res.status(headResp.status === 204 ? 204 : 200).end();
+    } catch {
+      return res.status(500).end();
+    }
+  });
+
+  // FamilySearch Read API: fetch single person by PID with Accept: application/x-fs-v1+json
+  app.get('/api/familysearch/persons/:pid', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const personResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (personResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (personResp.status === 404 || personResp.status === 410) {
+        return res.status(personResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (!personResp.ok) {
+        return res.status(personResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch person lookup returned HTTP ${personResp.status}.`,
+        });
+      }
+
+      const data = (await personResp.json()) as {
+        persons?: unknown[];
+        relationships?: unknown[];
+        sourceDescriptions?: unknown[];
+      };
+      return res.json({
+        personId: pid,
+        person: data.persons?.[0] ?? null,
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch tree person.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: update person by PID via POST /platform/tree/persons/:pid
+  app.post('/api/familysearch/persons/:pid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const personsPayload = buildSanitizedPersonsList(body, pid);
+    const outgoingBody =
+      personsPayload.length > 0 ? JSON.stringify({ persons: personsPayload }) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const updateResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+            'Content-Type': 'application/x-gedcomx-v1+json',
+          },
+          body: outgoingBody,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (updateResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (updateResp.status === 404 || updateResp.status === 410) {
+        return res.status(updateResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await updateResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!updateResp.ok) {
+        return res.status(updateResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person update returned HTTP ${updateResp.status}.`,
+        });
+      }
+
+      const location = updateResp.headers.get('location') || '';
+      const entityId =
+        updateResp.headers.get('x-entity-id') ||
+        location.match(/\/persons\/([^/?#]+)/i)?.[1] ||
+        pid;
+
+      return res.status(updateResp.status === 204 ? 200 : updateResp.status).json({
+        ok: true,
+        personId: entityId,
+        location,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update FamilySearch tree person.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: delete person by PID via DELETE /platform/tree/persons/:pid
+  app.delete('/api/familysearch/persons/:pid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const deleteResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (deleteResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (deleteResp.status === 404 || deleteResp.status === 410) {
+        return res.status(deleteResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await deleteResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!deleteResp.ok) {
+        return res.status(deleteResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person deletion returned HTTP ${deleteResp.status}.`,
+        });
+      }
+
+      return res.status(deleteResp.status === 204 ? 200 : deleteResp.status).json({
+        ok: true,
+        personId: pid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch tree person.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: fetch a person's children via GET /platform/tree/persons/:pid/children
+  app.get('/api/familysearch/persons/:pid/children', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const childrenResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/children`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (childrenResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (childrenResp.status === 404 || childrenResp.status === 410) {
+        return res.status(childrenResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (childrenResp.status === 204) {
+        return res.json({
+          personId: pid,
+          children: [],
+          persons: [],
+          childAndParentsRelationships: [],
+          relationships: [],
+          sourceDescriptions: [],
+        });
+      }
+      if (!childrenResp.ok) {
+        return res.status(childrenResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch children lookup returned HTTP ${childrenResp.status}.`,
+        });
+      }
+
+      const rawText = await childrenResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            persons?: unknown[];
+            childAndParentsRelationships?: unknown[];
+            relationships?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      const persons = data.persons ?? [];
+      return res.json({
+        personId: pid,
+        children: persons,
+        persons,
+        childAndParentsRelationships: data.childAndParentsRelationships ?? [],
+        relationships: data.relationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person children.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: delete tree-person-reference via DELETE /platform/tree/persons/:pid/tree-person-reference/:tprid
+  app.delete('/api/familysearch/persons/:pid/tree-person-reference/:tprid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const tprid = String(req.params['tprid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(tprid) || tprid.includes('..') || tprid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Tree Person Reference ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const delResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/tree-person-reference/${encodeURIComponent(tprid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (delResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (delResp.status === 404 || delResp.status === 410) {
+        return res.status(delResp.status).json({
+          error: `Tree person reference ${tprid} for person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await delResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!delResp.ok) {
+        return res.status(delResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch tree-person-reference deletion returned HTTP ${delResp.status}.`,
+        });
+      }
+
+      return res.status(delResp.status === 204 ? 200 : delResp.status).json({
+        ok: true,
+        personId: pid,
+        treePersonReferenceId: tprid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch tree person reference.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: delete person conclusion via DELETE /platform/tree/persons/:pid/conclusions/:cid
+  app.delete('/api/familysearch/persons/:pid/conclusions/:cid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const cid = String(req.params['cid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(cid) || cid.includes('..') || cid.length > 128) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Conclusion ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const delResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/conclusions/${encodeURIComponent(cid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (delResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (delResp.status === 404 || delResp.status === 410) {
+        return res.status(delResp.status).json({
+          error: `Conclusion ${cid} for person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await delResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!delResp.ok) {
+        return res.status(delResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch conclusion deletion returned HTTP ${delResp.status}.`,
+        });
+      }
+
+      return res.status(delResp.status === 204 ? 200 : delResp.status).json({
+        ok: true,
+        personId: pid,
+        conclusionId: cid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch person conclusion.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: fetch a person's families (parents, spouses, children) via GET /platform/tree/persons/:pid/families
+  app.get('/api/familysearch/persons/:pid/families', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const familiesResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/families`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (familiesResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (familiesResp.status === 404 || familiesResp.status === 410) {
+        return res.status(familiesResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (familiesResp.status === 204) {
+        return res.json({
+          personId: pid,
+          persons: [],
+          relationships: [],
+          childAndParentsRelationships: [],
+          sourceDescriptions: [],
+        });
+      }
+      if (!familiesResp.ok) {
+        return res.status(familiesResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch families lookup returned HTTP ${familiesResp.status}.`,
+        });
+      }
+
+      const rawText = await familiesResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            persons?: unknown[];
+            relationships?: unknown[];
+            childAndParentsRelationships?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        personId: pid,
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        childAndParentsRelationships: data.childAndParentsRelationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person families.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: fetch merge analysis / person merge options via GET /platform/tree/persons/:pid/merges/:dpid
+  app.get('/api/familysearch/persons/:pid/merges/:dpid', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const dpid = String(req.params['dpid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(dpid) || dpid.length > 64) {
+      return res.status(400).json({ error: 'Invalid Duplicate FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const mergeResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/merges/${encodeURIComponent(dpid)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (mergeResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (mergeResp.status === 404 || mergeResp.status === 410) {
+        return res.status(mergeResp.status).json({
+          error: `Merge analysis for person ${pid} and duplicate ${dpid} was not found.`,
+        });
+      }
+      if (mergeResp.status === 204) {
+        return res.json({
+          personId: pid,
+          duplicatePersonId: dpid,
+          persons: [],
+          mergeAnalysis: null,
+        });
+      }
+      if (!mergeResp.ok) {
+        return res.status(mergeResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch merge analysis returned HTTP ${mergeResp.status}.`,
+        });
+      }
+
+      const rawText = await mergeResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as Record<string, unknown>)
+        : {};
+
+      return res.json({
+        personId: pid,
+        duplicatePersonId: dpid,
+        ...data,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person merge analysis.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: execute or update person merge via POST /platform/tree/persons/:pid/merges/:dpid
+  app.post('/api/familysearch/persons/:pid/merges/:dpid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const dpid = String(req.params['dpid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(dpid) || dpid.length > 64) {
+      return res.status(400).json({ error: 'Invalid Duplicate FamilySearch Person ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': 'application/x-fs-v1+json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const mergeResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/merges/${encodeURIComponent(dpid)}`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+
+      if (mergeResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (mergeResp.status === 404 || mergeResp.status === 410) {
+        return res.status(mergeResp.status).json({
+          error: `Merge for person ${pid} and duplicate ${dpid} was not found.`,
+        });
+      }
+
+      const rawText = await mergeResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!mergeResp.ok) {
+        return res.status(mergeResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person merge returned HTTP ${mergeResp.status}.`,
+        });
+      }
+
+      const location = mergeResp.headers.get('location') || '';
+      return res.status(mergeResp.status === 204 ? 200 : mergeResp.status).json({
+        ok: true,
+        personId: pid,
+        duplicatePersonId: dpid,
+        location,
+        merged: true,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to execute FamilySearch person merge.',
+      });
+    }
+  });
+
+  // FamilySearch API: OPTIONS preflight for merges endpoint
+  app.options('/api/familysearch/persons/:pid/merges/:dpid', (req, res) => {
+    const pid = String(req.params['pid'] ?? '').trim();
+    const dpid = String(req.params['dpid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || !/^[A-Za-z0-9-]+$/.test(dpid)) {
+      return res.status(400).end();
+    }
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Reason');
+    return res.status(204).end();
+  });
+
+  // FamilySearch Read API: fetch a person's parents via GET /platform/tree/persons/:pid/parents
+  app.get('/api/familysearch/persons/:pid/parents', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const parentsResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/parents`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (parentsResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (parentsResp.status === 404 || parentsResp.status === 410) {
+        return res.status(parentsResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (parentsResp.status === 204) {
+        return res.json({
+          personId: pid,
+          persons: [],
+          relationships: [],
+          childAndParentsRelationships: [],
+          sourceDescriptions: [],
+        });
+      }
+      if (!parentsResp.ok) {
+        return res.status(parentsResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch parents lookup returned HTTP ${parentsResp.status}.`,
+        });
+      }
+
+      const rawText = await parentsResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            persons?: unknown[];
+            relationships?: unknown[];
+            childAndParentsRelationships?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        personId: pid,
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        childAndParentsRelationships: data.childAndParentsRelationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person parents.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: restore a deleted person via POST /platform/tree/persons/:pid/restore
+  app.post('/api/familysearch/persons/:pid/restore', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': 'application/x-fs-v1+json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const restoreResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/restore`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (restoreResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (restoreResp.status === 404 || restoreResp.status === 410) {
+        return res.status(restoreResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await restoreResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!restoreResp.ok) {
+        return res.status(restoreResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch person restore returned HTTP ${restoreResp.status}.`,
+        });
+      }
+
+      const location = restoreResp.headers.get('location') || '';
+      return res.status(restoreResp.status === 204 ? 200 : restoreResp.status).json({
+        ok: true,
+        personId: pid,
+        location,
+        restored: true,
+        data: parsed,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to restore FamilySearch tree person.',
+      });
+    }
+  });
+
+  // FamilySearch Read API: fetch a person's spouses via GET /platform/tree/persons/:pid/spouses
+  app.get('/api/familysearch/persons/:pid/spouses', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const spousesResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/spouses`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (spousesResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (spousesResp.status === 404 || spousesResp.status === 410) {
+        return res.status(spousesResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (spousesResp.status === 204) {
+        return res.json({
+          personId: pid,
+          persons: [],
+          relationships: [],
+          sourceDescriptions: [],
+        });
+      }
+      if (!spousesResp.ok) {
+        return res.status(spousesResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch spouses lookup returned HTTP ${spousesResp.status}.`,
+        });
+      }
+
+      const rawText = await spousesResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            persons?: unknown[];
+            relationships?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        personId: pid,
+        persons: data.persons ?? [],
+        relationships: data.relationships ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person spouses.',
+      });
+    }
+  });
+
+  // FamilySearch Write API: delete discussion reference via DELETE /platform/tree/persons/:pid/discussion-references/:drid
+  app.delete('/api/familysearch/persons/:pid/discussion-references/:drid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const drid = String(req.params['drid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(drid) || drid.includes('..') || drid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Discussion Reference ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const delResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/discussion-references/${encodeURIComponent(drid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (delResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (delResp.status === 404 || delResp.status === 410) {
+        return res.status(delResp.status).json({
+          error: `Discussion reference ${drid} for person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await delResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!delResp.ok) {
+        return res.status(delResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch discussion-reference deletion returned HTTP ${delResp.status}.`,
+        });
+      }
+
+      return res.status(delResp.status === 204 ? 200 : delResp.status).json({
+        ok: true,
+        personId: pid,
+        discussionReferenceId: drid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch discussion reference.',
+      });
+    }
   });
 
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
@@ -754,23 +2371,15 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     try {
       let personId = session.user?.personId || '';
       if (!personId) {
-        const curResp = await fetch(`${apiBase}/platform/tree/current-person`, {
-          headers: {
-            Authorization: `Bearer ${session.accessToken}`,
-            Accept: 'application/x-gedcomx-v1+json, application/json',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (curResp.status === 401) {
+        const resolved = await resolveCurrentTreePersonId(apiBase, session.accessToken);
+        if (resolved.unauthorized) {
           deleteFamilySearchSession(sid);
           res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
           return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
         }
-        if (curResp.ok) {
-          const curData = (await curResp.json()) as {
-            persons?: Array<{ id?: string }>;
-          };
-          personId = curData.persons?.[0]?.id || '';
+        personId = resolved.personId;
+        if (personId && sid) {
+          updateFamilySearchSessionUser(sid, { ...(session.user ?? {}), personId });
         }
       }
 
@@ -785,7 +2394,7 @@ export function createApp(options: { workerMode?: boolean } = {}) {
         {
           headers: {
             Authorization: `Bearer ${session.accessToken}`,
-            Accept: 'application/x-gedcomx-v1+json, application/json',
+            Accept: 'application/x-fs-v1+json, application/x-gedcomx-v1+json, application/json',
           },
           signal: AbortSignal.timeout(12000),
         }
