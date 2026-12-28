@@ -2353,6 +2353,90 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: fetch a person's memories via GET /platform/tree/persons/:pid/memories
+  app.get('/api/familysearch/persons/:pid/memories', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const startRaw = Number(req.query['start'] || 0);
+    const start = Number.isFinite(startRaw) ? Math.max(0, Math.floor(startRaw)) : 0;
+    const countRaw = Number(req.query['count'] || 25);
+    const count = Number.isFinite(countRaw) ? Math.max(1, Math.min(100, Math.floor(countRaw))) : 25;
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const memoriesResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/memories?start=${start}&count=${count}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (memoriesResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (memoriesResp.status === 404 || memoriesResp.status === 410) {
+        return res.status(memoriesResp.status).json({
+          error: `FamilySearch person ${pid} was not found.`,
+        });
+      }
+      if (memoriesResp.status === 204) {
+        return res.json({
+          personId: pid,
+          sourceDescriptions: [],
+          persons: [],
+          memories: [],
+        });
+      }
+      if (!memoriesResp.ok) {
+        return res.status(memoriesResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch memories lookup returned HTTP ${memoriesResp.status}.`,
+        });
+      }
+
+      const rawText = await memoriesResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            sourceDescriptions?: unknown[];
+            persons?: unknown[];
+            memories?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        personId: pid,
+        start,
+        count,
+        sourceDescriptions: data.sourceDescriptions ?? [],
+        persons: data.persons ?? [],
+        memories: data.memories ?? data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch person memories.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
