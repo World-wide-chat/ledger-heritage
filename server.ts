@@ -3988,6 +3988,76 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: fetch child-and-parents relationship details via GET /platform/tree/child-and-parents-relationships/:caprid
+  app.get('/api/familysearch/child-and-parents-relationships/:caprid', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const caprid = String(req.params['caprid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(caprid) || caprid.includes('..') || caprid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const caprResp = await fetch(
+        `${apiBase}/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${session.accessToken}`,
+            Accept: 'application/x-fs-v1+json',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (caprResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (caprResp.status === 404 || caprResp.status === 410) {
+        return res.status(caprResp.status).json({
+          error: `Child-and-parents relationship ${caprid} was not found.`,
+        });
+      }
+      if (!caprResp.ok) {
+        return res.status(caprResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch child-and-parents relationship lookup returned HTTP ${caprResp.status}.`,
+        });
+      }
+
+      const rawText = await caprResp.text();
+      const data = rawText.trim()
+        ? (JSON.parse(rawText) as {
+            childAndParentsRelationships?: unknown[];
+            persons?: unknown[];
+            sourceDescriptions?: unknown[];
+          })
+        : {};
+
+      return res.json({
+        childAndParentsRelationshipId: caprid,
+        childAndParentsRelationship: data.childAndParentsRelationships?.[0] ?? null,
+        childAndParentsRelationships: data.childAndParentsRelationships ?? [],
+        persons: data.persons ?? [],
+        sourceDescriptions: data.sourceDescriptions ?? [],
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to fetch FamilySearch child-and-parents relationship.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
