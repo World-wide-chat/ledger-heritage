@@ -1,26 +1,21 @@
-import 'dotenv/config';
 import express from 'express';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
-
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function getAi(): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 // Audio transcription requires v1beta (SDK 3.0+ defaults to v1).
-const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+function getAudioAi(): GoogleGenAI {
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/webm',
@@ -436,9 +431,57 @@ async function fetchPublicWebApis(
   return results;
 }
 
-async function createApp() {
+function workerJsonParser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (req.body !== undefined) return next();
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'DELETE') return next();
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.includes('application/json')) return next();
+
+  const maxBytes = 2 * 1024 * 1024;
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let aborted = false;
+
+  req.on('data', (chunk: Buffer | string) => {
+    if (aborted) return;
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      aborted = true;
+      res.status(413).json({ error: 'Request payload too large.' });
+      return;
+    }
+    chunks.push(buf);
+  });
+
+  req.on('end', () => {
+    if (aborted) return;
+    const raw = Buffer.concat(chunks).toString('utf8').trim();
+    if (!raw) {
+      req.body = {};
+      return next();
+    }
+    try {
+      req.body = JSON.parse(raw);
+      return next();
+    } catch {
+      return res.status(400).json({ error: 'Invalid JSON request body.' });
+    }
+  });
+
+  req.on('error', (err) => {
+    if (!aborted) next(err);
+  });
+}
+
+export function createApp(options: { workerMode?: boolean } = {}) {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  if (options.workerMode) {
+    app.use(workerJsonParser);
+  } else {
+    app.use(express.json({ limit: '2mb' }));
+  }
 
   // Health endpoint
   app.get('/api/health', (_req, res) => {
@@ -527,7 +570,7 @@ async function createApp() {
     } else {
       try {
         const searchInteraction = await withTimeout(
-          ai.interactions.create({
+          getAi().interactions.create({
             model: 'gemini-helium',
             input: isDeep
               ? `Conduct a DEEP, multi-angle archival genealogical investigation focused on ${categoryGuide} for:
@@ -602,7 +645,7 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
     if (!skipParseStep && process.env.GEMINI_API_KEY && (groundedFindings || publicRecords.length > 0)) {
       try {
         const parseInteraction = await withTimeout(
-          ai.interactions.create({
+          getAi().interactions.create({
             model: FAST_MODEL,
             generation_config: { thinking_level: 'minimal' },
             input: `Convert these genealogical search findings and modern web API hits into a JSON object containing:
@@ -761,7 +804,7 @@ ${String(dnaContext).slice(0, 2500)}`;
       if (useHelium) {
         try {
           interaction = await withTimeout(
-            ai.interactions.create({
+            getAi().interactions.create({
               model: 'gemini-helium',
               input: formattedTranscript,
               system_instruction: systemInstruction,
@@ -778,7 +821,7 @@ ${String(dnaContext).slice(0, 2500)}`;
             heliumCooldownUntil = Date.now() + COOLDOWN_MS;
           }
           interaction = await withTimeout(
-            ai.interactions.create({
+            getAi().interactions.create({
               model: FAST_MODEL,
               input: formattedTranscript,
               system_instruction: systemInstruction,
@@ -791,7 +834,7 @@ ${String(dnaContext).slice(0, 2500)}`;
         }
       } else {
         interaction = await withTimeout(
-          ai.interactions.create({
+          getAi().interactions.create({
             model: FAST_MODEL,
             input: formattedTranscript,
             system_instruction: systemInstruction,
@@ -860,7 +903,7 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
       if (Date.now() >= heliumCooldownUntil) {
         try {
           interaction = await withTimeout(
-            ai.interactions.create({
+            getAi().interactions.create({
               model: 'gemini-helium',
               input: storyPrompt,
               system_instruction: storySystem,
@@ -876,7 +919,7 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
             heliumCooldownUntil = Date.now() + COOLDOWN_MS;
           }
           interaction = await withTimeout(
-            ai.interactions.create({
+            getAi().interactions.create({
               model: FAST_MODEL,
               input: storyPrompt,
               system_instruction: storySystem,
@@ -889,7 +932,7 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
         }
       } else {
         interaction = await withTimeout(
-          ai.interactions.create({
+          getAi().interactions.create({
             model: FAST_MODEL,
             input: storyPrompt,
             system_instruction: storySystem,
@@ -956,7 +999,7 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
 
     try {
       const interaction = await withTimeout(
-        audioAi.interactions.create({
+        getAudioAi().interactions.create({
           model: 'gemini-3.5-transcribe',
           input: [
             {
@@ -996,24 +1039,5 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
     return next(err);
   });
 
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
-    });
-  }
-
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Heritage Ledger server running on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
-
-createApp();

@@ -20,7 +20,7 @@ if (!isProduction) {
 } else {
   const distDir = path.resolve(__dirname, 'dist');
   app.use(express.static(distDir));
-  app.get('*', (_req, res) => {
+  app.get('*', (_req: express.Request, res: express.Response) => {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
