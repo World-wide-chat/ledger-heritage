@@ -2990,6 +2990,92 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: check person record matches existence & cache headers via HEAD /platform/tree/persons/:pid/matches
+  app.head('/api/familysearch/persons/:pid/matches', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).end();
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).end();
+    }
+
+    const queryParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(req.query)) {
+      if (typeof val === 'string' && val.trim()) {
+        queryParams.set(key, val.trim().slice(0, 200));
+      }
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-gedcomx-atom+json, application/json',
+    };
+    const ifNoneMatch =
+      typeof req.headers['if-none-match'] === 'string'
+        ? req.headers['if-none-match'].replace(/[\r\n]+/g, '').trim().slice(0, 200)
+        : '';
+    const ifModifiedSince =
+      typeof req.headers['if-modified-since'] === 'string'
+        ? req.headers['if-modified-since'].replace(/[\r\n]+/g, '').trim().slice(0, 100)
+        : '';
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    if (ifModifiedSince) headers['If-Modified-Since'] = ifModifiedSince;
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const headResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/matches?${queryParams.toString()}`,
+        {
+          method: 'HEAD',
+          headers,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (headResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).end();
+      }
+
+      const safeHeaderNames: Array<[string, string]> = [
+        ['etag', 'ETag'],
+        ['last-modified', 'Last-Modified'],
+        ['cache-control', 'Cache-Control'],
+        ['allow', 'Allow'],
+        ['content-type', 'Content-Type'],
+        ['vary', 'Vary'],
+      ];
+      for (const [srcName, dstName] of safeHeaderNames) {
+        const val = headResp.headers.get(srcName);
+        if (val) {
+          res.setHeader(dstName, val.replace(/[\r\n]+/g, '').slice(0, 500));
+        }
+      }
+
+      if (
+        headResp.status === 304 ||
+        headResp.status === 403 ||
+        headResp.status === 404 ||
+        headResp.status === 410
+      ) {
+        return res.status(headResp.status).end();
+      }
+      if (!headResp.ok) {
+        return res.status(400).end();
+      }
+
+      return res.status(headResp.status === 204 ? 204 : 200).end();
+    } catch {
+      return res.status(500).end();
+    }
+  });
+
   // FamilySearch Read API: fetch person record matches / hinting via GET /platform/tree/persons/:pid/matches
   app.get('/api/familysearch/persons/:pid/matches', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
