@@ -3596,6 +3596,102 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Write API: delete specific not-a-match assertion by ID via DELETE /platform/tree/persons/:pid/not-a-match/:nmid
+  app.delete('/api/familysearch/persons/:pid/not-a-match/:nmid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const pid = String(req.params['pid'] ?? '').trim();
+    if (!/^[A-Za-z0-9-]+$/.test(pid) || pid.length > 64) {
+      return res.status(400).json({ error: 'Invalid FamilySearch Person ID.' });
+    }
+
+    const nmid = String(req.params['nmid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(nmid) || nmid.includes('..') || nmid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Not-a-Match ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const delResp = await fetch(
+        `${apiBase}/platform/tree/persons/${encodeURIComponent(pid)}/not-a-match/${encodeURIComponent(nmid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (delResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (delResp.status === 404 || delResp.status === 410) {
+        return res.status(delResp.status).json({
+          error: `Not-a-match assertion ${nmid} for person ${pid} was not found.`,
+        });
+      }
+
+      const rawText = await delResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!delResp.ok) {
+        return res.status(delResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch not-a-match deletion returned HTTP ${delResp.status}.`,
+        });
+      }
+
+      return res.status(delResp.status === 204 ? 200 : delResp.status).json({
+        ok: true,
+        personId: pid,
+        notAMatchId: nmid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch person not-a-match assertion by ID.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
