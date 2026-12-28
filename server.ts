@@ -3692,6 +3692,108 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Write API: delete child-and-parents-relationship role conclusion via DELETE /platform/tree/child-and-parents-relationships/:caprid/:role/conclusions/:cid
+  app.delete('/api/familysearch/child-and-parents-relationships/:caprid/:role/conclusions/:cid', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const caprid = String(req.params['caprid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(caprid) || caprid.includes('..') || caprid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+    }
+
+    const role = String(req.params['role'] ?? '').trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(role) || role.length > 64) {
+      return res.status(400).json({ error: 'Invalid Relationship Role.' });
+    }
+
+    const cid = String(req.params['cid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(cid) || cid.includes('..') || cid.length > 128) {
+      return res.status(400).json({ error: 'Invalid Conclusion ID.' });
+    }
+
+    const rawReason =
+      typeof req.headers['x-reason'] === 'string'
+        ? req.headers['x-reason']
+        : typeof req.query['reason'] === 'string'
+        ? req.query['reason']
+        : '';
+    const cleanReason = rawReason.replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+    };
+    if (cleanReason) {
+      headers['X-Reason'] = cleanReason;
+    }
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const delResp = await fetch(
+        `${apiBase}/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/${encodeURIComponent(role)}/conclusions/${encodeURIComponent(cid)}`,
+        {
+          method: 'DELETE',
+          headers,
+          signal: AbortSignal.timeout(12000),
+        }
+      );
+
+      if (delResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (delResp.status === 404 || delResp.status === 410) {
+        return res.status(delResp.status).json({
+          error: `Conclusion ${cid} for role ${role} in relationship ${caprid} was not found.`,
+        });
+      }
+
+      const rawText = await delResp.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!delResp.ok) {
+        return res.status(delResp.status === 403 ? 403 : 400).json({
+          error:
+            (parsed?.['error_description'] as string) ||
+            (parsed?.['error'] as string) ||
+            `FamilySearch child-and-parents relationship conclusion deletion returned HTTP ${delResp.status}.`,
+        });
+      }
+
+      return res.status(delResp.status === 204 ? 200 : delResp.status).json({
+        ok: true,
+        childAndParentsRelationshipId: caprid,
+        role,
+        conclusionId: cid,
+        deleted: true,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to delete FamilySearch child-and-parents relationship conclusion.',
+      });
+    }
+  });
+
   // FamilySearch Read API: fetch authenticated user's 4-generation ancestry pedigree
   app.get('/api/familysearch/ancestry', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
