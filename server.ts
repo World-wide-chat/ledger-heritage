@@ -2990,6 +2990,85 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch API: query potential person matches via POST /platform/tree/matches
+  app.post('/api/familysearch/tree/matches', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin, options.workerMode)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).json({ error: 'Not connected to FamilySearch.' });
+    }
+
+    const queryParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(req.query)) {
+      if (typeof val === 'string' && val.trim()) {
+        queryParams.set(key, val.trim().slice(0, 200));
+      }
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-gedcomx-atom+json, application/json',
+      'Content-Type': 'application/x-gedcomx-v1+json',
+    };
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const outgoingBody = Object.keys(body).length > 0 ? JSON.stringify(body) : '{}';
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const matchResp = await fetch(
+        `${apiBase}/platform/tree/matches?${queryParams.toString()}`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody,
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+
+      if (matchResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+      }
+      if (matchResp.status === 404 || matchResp.status === 410) {
+        return res.status(matchResp.status).json({
+          error: 'No tree matches found.',
+        });
+      }
+      if (!matchResp.ok) {
+        return res.status(matchResp.status === 403 ? 403 : 400).json({
+          error: `FamilySearch tree matches query returned HTTP ${matchResp.status}.`,
+        });
+      }
+
+      const rawText = await matchResp.text();
+      let parsedData: unknown = {};
+      try {
+        parsedData = JSON.parse(rawText);
+      } catch {
+        parsedData = { rawAtom: rawText };
+      }
+
+      return res.status(matchResp.status === 204 ? 200 : matchResp.status).json({
+        query: Object.fromEntries(queryParams.entries()),
+        results: parsedData,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed to query FamilySearch tree matches.',
+      });
+    }
+  });
+
   // FamilySearch Read API: check person record matches existence & cache headers via HEAD /platform/tree/persons/:pid/matches
   app.head('/api/familysearch/persons/:pid/matches', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
