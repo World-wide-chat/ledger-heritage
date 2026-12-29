@@ -427,11 +427,24 @@ export const FamilySearchConnectCard: React.FC<FamilySearchConnectCardProps> = (
       </div>
 
       {!loadingStatus && status && !status.configured && (
-        <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-lg px-3 py-2">
-          Add <code className="font-mono">FAMILYSEARCH_CLIENT_ID</code> (and{' '}
-          <code className="font-mono">FAMILYSEARCH_CLIENT_SECRET</code> if confidential) in{' '}
-          <strong>Settings &gt; Secrets</strong> to enable the live OAuth popup.
-        </p>
+        <div className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 rounded-lg px-3.5 py-2.5 space-y-1.5">
+          <p className="font-medium">FamilySearch OAuth Client ID required</p>
+          <p className="text-amber-700/90 dark:text-amber-300/90">
+            <strong>Where to find it:</strong> Register an app at the{' '}
+            <a
+              href="https://developer.familysearch.org"
+              target="_blank"
+              rel="noreferrer"
+              className="underline font-mono hover:text-amber-900 dark:hover:text-amber-100"
+            >
+              FamilySearch Developer Portal
+            </a>{' '}
+            (targeting <code className="font-mono">identbeta.familysearch.org</code> for beta testing).
+          </p>
+          <p className="text-amber-700/90 dark:text-amber-300/90">
+            <strong>Why it&apos;s not on regular pages:</strong> API credentials and client secrets are kept out of application source code for security and stored securely in AI Studio under <strong>Settings &gt; Secrets</strong> as <code className="font-mono">FAMILYSEARCH_CLIENT_ID</code>.
+          </p>
+        </div>
       )}
 
       {error && (
