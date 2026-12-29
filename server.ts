@@ -3988,6 +3988,85 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     }
   });
 
+  // FamilySearch Read API: check child-and-parents relationship existence & cache headers via HEAD /platform/tree/child-and-parents-relationships/:caprid
+  app.head('/api/familysearch/child-and-parents-relationships/:caprid', async (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
+    const session = getFamilySearchSession(sid);
+    if (!session) {
+      return res.status(401).end();
+    }
+
+    const caprid = String(req.params['caprid'] ?? '').trim();
+    if (!/^[A-Za-z0-9._-]+$/.test(caprid) || caprid.includes('..') || caprid.length > 128) {
+      return res.status(400).end();
+    }
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/x-gedcomx-v1+json, application/json',
+    };
+    const ifNoneMatch =
+      typeof req.headers['if-none-match'] === 'string'
+        ? req.headers['if-none-match'].replace(/[\r\n]+/g, '').trim().slice(0, 200)
+        : '';
+    const ifModifiedSince =
+      typeof req.headers['if-modified-since'] === 'string'
+        ? req.headers['if-modified-since'].replace(/[\r\n]+/g, '').trim().slice(0, 100)
+        : '';
+    if (ifNoneMatch) headers['If-None-Match'] = ifNoneMatch;
+    if (ifModifiedSince) headers['If-Modified-Since'] = ifModifiedSince;
+
+    const apiBase = getFamilySearchApiBase();
+    try {
+      const headResp = await fetch(
+        `${apiBase}/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}`,
+        {
+          method: 'HEAD',
+          headers,
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+
+      if (headResp.status === 401) {
+        deleteFamilySearchSession(sid);
+        res.clearCookie(FAMILYSEARCH_SESSION_COOKIE_NAME, fsSessionCookieBase);
+        return res.status(401).end();
+      }
+
+      const safeHeaderNames: Array<[string, string]> = [
+        ['etag', 'ETag'],
+        ['last-modified', 'Last-Modified'],
+        ['cache-control', 'Cache-Control'],
+        ['allow', 'Allow'],
+        ['content-type', 'Content-Type'],
+        ['vary', 'Vary'],
+      ];
+      for (const [srcName, dstName] of safeHeaderNames) {
+        const val = headResp.headers.get(srcName);
+        if (val) {
+          res.setHeader(dstName, val.replace(/[\r\n]+/g, '').slice(0, 500));
+        }
+      }
+
+      if (
+        headResp.status === 304 ||
+        headResp.status === 403 ||
+        headResp.status === 404 ||
+        headResp.status === 410
+      ) {
+        return res.status(headResp.status).end();
+      }
+      if (!headResp.ok) {
+        return res.status(400).end();
+      }
+
+      return res.status(headResp.status === 204 ? 204 : 200).end();
+    } catch {
+      return res.status(500).end();
+    }
+  });
+
   // FamilySearch Read API: fetch child-and-parents relationship details via GET /platform/tree/child-and-parents-relationships/:caprid
   app.get('/api/familysearch/child-and-parents-relationships/:caprid', async (req, res) => {
     const cookies = parseCookies(req.headers.cookie);
