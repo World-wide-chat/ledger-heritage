@@ -940,6 +940,24 @@ export function registerFamilySearchDiscoveryRoutes(
     });
   });
 
+  app.get('/api/familysearch/names/segments', async (req, res) => {
+    const fullName = typeof req.query['fullName'] === 'string' ? req.query['fullName'].trim() : '';
+    if (!fullName) {
+      res.status(400).json({ error: 'Missing required query parameter: fullName.' });
+      return;
+    }
+    const qs = new URLSearchParams();
+    qs.set('fullName', fullName.slice(0, 500));
+    appendAllowedQueryParams(qs, req.query, ['lang']);
+    await forwardJsonRequest(req, res, opts, {
+      method: 'GET',
+      upstreamPath: '/platform/names/segments',
+      query: qs,
+      accept: GEDCOMX_JSON_CONTENT_TYPE,
+      errorLabel: 'name segments lookup',
+    });
+  });
+
   app.post('/api/familysearch/names/segments', async (req, res) => {
     await forwardJsonRequest(req, res, opts, {
       method: 'POST',
