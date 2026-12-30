@@ -14,6 +14,7 @@ import {
   type ProfileQueryInput,
   type RecordCandidateRow,
 } from './genealogyMatching';
+import { registerSourceConnectorRoutes } from './sourceConnectorRoutes';
 
 export type HistoricalModuleType =
   | 'ancestor'
@@ -1010,6 +1011,8 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           birthPlace: cleanStr(raw.birthPlace, 120),
           deathPlace: cleanStr(raw.deathPlace, 120),
           location: cleanStr(raw.location, 120),
+          relatedNames: cleanStrArray(raw.relatedNames, 20, 120),
+          eventHints: cleanStrArray(raw.eventHints, 15, 120),
         };
         const displayName = [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Unnamed Profile';
         if (!profile.firstName && !profile.lastName && !profile.maidenName) continue;
@@ -1034,7 +1037,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         let dbQuery = supabase
           .from('historical_records')
           .select(
-            'id, module_type, subtype, full_name, first_name, middle_name, surname, maiden_name, name_variants, surname_soundex, first_name_soundex, birth_date, birth_year, birth_place, death_date, death_year, death_place, event_date, event_year, event_location, country, state_province, county, source_title, source_url, reference_code, transcript, is_living, is_private'
+            'id, module_type, subtype, full_name, first_name, middle_name, surname, maiden_name, name_variants, surname_soundex, first_name_soundex, birth_date, birth_year, birth_place, death_date, death_year, death_place, event_date, event_year, event_location, country, state_province, county, related_names, source_title, source_url, reference_code, transcript, is_living, is_private'
           )
           .or(ors.join(','))
           .limit(60);
@@ -1868,36 +1871,35 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
 
       if (providerKey === 'chronicling_america') {
         sourceLabel = 'Chronicling America (Library of Congress)';
-        providerUrl = `https://chroniclingamerica.loc.gov/search/pages/results/?andtext=${encoded}&format=json&rows=15`;
+        providerUrl = `https://www.loc.gov/collections/chronicling-america/?q=${encoded}&fo=json&c=15`;
         const data = (await fetchJsonWithTimeout(providerUrl)) as {
-          items?: Array<{
+          results?: Array<{
             title?: string;
             date?: string;
-            city?: string[];
-            state?: string[];
-            id?: string;
-            ocr_eng?: string;
+            location?: string[];
+            description?: string[];
+            url?: string;
           }>;
         };
-        for (const item of (data.items || []).slice(0, 15)) {
-          const itemUrl = item.id ? `https://chroniclingamerica.loc.gov${item.id}` : '';
+        for (const item of (data.results || []).slice(0, 15)) {
+          if (!item.title) continue;
+          const desc = (item.description || []).join(' ');
           recordsToInsert.push({
             moduleType: 'newspaper',
             collectionCategory: collectionCategory || 'historical_newspapers',
             fullName: cleanStr(item.title || queryTerm, 180),
             eventDate: cleanStr(item.date, 60),
             eventYear: extractYear(item.date),
-            eventLocation: [...(item.city || []), ...(item.state || [])].join(', ').slice(0, 180),
+            eventLocation: (item.location || []).join(', ').slice(0, 180),
             country: 'United States',
-            stateProvince: item.state?.[0] || '',
-            sourceTitle: `${item.title || 'Historic Newspaper'} (${item.date || ''})`,
-            sourceUrl: itemUrl,
-            transcript: cleanStr(item.ocr_eng, 2000),
+            sourceTitle: `${item.title || 'Historic Newspaper'}${item.date ? ` (${item.date})` : ''}`.slice(0, 200),
+            sourceUrl: cleanSafeUrl(item.url) || '',
+            transcript: cleanStr(desc, 2000),
             details: {
               articleType: 'news_article',
               publicationName: item.title,
               publishDate: item.date,
-              excerpt: cleanStr(item.ocr_eng, 1500),
+              excerpt: cleanStr(desc, 1500),
             },
           });
         }
@@ -2452,5 +2454,19 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     } catch {
       return res.status(500).json({ error: 'Failed to export database backup.' });
     }
+  });
+
+  // 15. Step 3 Historical Record Source Connector System (directory, testing, paginated background imports, pause/resume/retry)
+  registerSourceConnectorRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    requireAdmin,
+    writeAuditLog,
+    isUuid,
+    isMissingColumnError,
+    cleanStr,
+    cleanNullableStr,
+    cleanSafeUrl,
   });
 }

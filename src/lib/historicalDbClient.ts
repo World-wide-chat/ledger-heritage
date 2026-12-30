@@ -154,10 +154,68 @@ export interface ImportRowError {
   message: string;
 }
 
+export type WorldwideSourceCategory =
+  | 'census_population'
+  | 'vital_records'
+  | 'immigration_passenger'
+  | 'military'
+  | 'cemetery_burial'
+  | 'newspapers_obituaries'
+  | 'church_religious'
+  | 'land_property'
+  | 'probate_wills'
+  | 'historical_photographs'
+  | 'international_archives';
+
+export const WORLDWIDE_SOURCE_CATEGORIES: Array<{
+  id: WorldwideSourceCategory;
+  label: string;
+}> = [
+  { id: 'census_population', label: 'Census and population records' },
+  { id: 'vital_records', label: 'Birth, death, and marriage records' },
+  { id: 'immigration_passenger', label: 'Immigration and passenger records' },
+  { id: 'military', label: 'Military records' },
+  { id: 'cemetery_burial', label: 'Cemetery and burial records' },
+  { id: 'newspapers_obituaries', label: 'Newspapers and obituaries' },
+  { id: 'church_religious', label: 'Church and religious records' },
+  { id: 'land_property', label: 'Land and property records' },
+  { id: 'probate_wills', label: 'Probate and wills' },
+  { id: 'historical_photographs', label: 'Historical photographs' },
+  { id: 'international_archives', label: 'International archives' },
+];
+
+export function worldwideCategoryLabel(id: string): string {
+  return WORLDWIDE_SOURCE_CATEGORIES.find((c) => c.id === id)?.label || id;
+}
+
+export interface SourceConnectorEntry {
+  providerKey: string;
+  displayName: string;
+  baseUrl: string;
+  country: string;
+  region: string;
+  recordCategories: WorldwideSourceCategory[];
+  accessMethod: 'public_api' | 'government_api' | 'open_dataset' | 'bulk_download';
+  authEnvVar: string | null;
+  hasApiKey: boolean;
+  requiresApproval: boolean;
+  enabled: boolean;
+  connectionStatus: 'connected' | 'requires_key' | 'requires_approval' | 'disabled' | 'error';
+  lastSyncedAt: string | null;
+  lastStatus: string | null;
+  recordsImported: number;
+  termsAndLicensing: string;
+  documentationUrl: string;
+  supportsPagination: boolean;
+  supportsBulkDownload: boolean;
+  notes: string;
+}
+
 export interface ImportJob {
   id: string;
   collection_id?: string | null;
   collection_category?: string | null;
+  provider_key?: string | null;
   source_format: string;
   source_name: string;
   source_url?: string | null;
@@ -166,6 +224,14 @@ export interface ImportJob {
   imported_rows: number;
   duplicate_rows: number;
   skipped_rows: number;
+  current_page?: number;
+  max_pages?: number;
+  next_cursor?: string | null;
+  progress_pct?: number;
+  retry_count?: number;
+  pause_requested?: boolean;
+  source_terms?: string | null;
+  workerActive?: boolean;
   error_message?: string | null;
   error_details?: ImportRowError[];
   started_by?: string | null;

@@ -224,6 +224,8 @@ export interface ProfileQueryInput {
   birthPlace?: string;
   deathPlace?: string;
   location?: string;
+  relatedNames?: string[];
+  eventHints?: string[];
 }
 
 export interface RecordCandidateRow {
@@ -250,6 +252,7 @@ export interface RecordCandidateRow {
   country?: string | null;
   state_province?: string | null;
   county?: string | null;
+  related_names?: string[] | null;
   source_title?: string | null;
   source_url?: string | null;
   reference_code?: string | null;
@@ -380,6 +383,56 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
   } else if (locScore >= 0.3) {
     score += 9;
     evidence.push('Partial location match');
+  }
+
+  // Family relationships comparison (parents, spouses mentioned in record related_names or transcript)
+  const pRelatives = (profile.relatedNames || []).map((n) => normalizeText(n)).filter((n) => n.length >= 3);
+  if (pRelatives.length > 0) {
+    const recordRelText = normalizeText([
+      ...(record.related_names || []),
+      record.transcript || '',
+    ].join(' '));
+    const matchedRelatives: string[] = [];
+    for (const rel of profile.relatedNames || []) {
+      const normRel = normalizeText(rel);
+      if (normRel.length < 3) continue;
+      if (recordRelText.includes(normRel)) {
+        matchedRelatives.push(rel.trim());
+      } else {
+        const tokens = normRel.split(' ').filter((t) => t.length >= 3);
+        if (tokens.length >= 2 && tokens.every((t) => recordRelText.includes(t))) {
+          matchedRelatives.push(rel.trim());
+        }
+      }
+    }
+    if (matchedRelatives.length > 0) {
+      score += Math.min(18, matchedRelatives.length * 10);
+      evidence.push(`Family relationship overlap (${matchedRelatives.slice(0, 3).join(', ')})`);
+    }
+  }
+
+  // Historical event / occupation context overlap
+  const eventTerms = (profile.eventHints || []).map((h) => normalizeText(h)).filter((h) => h.length >= 3);
+  if (eventTerms.length > 0) {
+    const rEventContext = normalizeText([
+      record.subtype || '',
+      record.event_location || '',
+      record.event_date || '',
+      record.event_year ? String(record.event_year) : '',
+      record.source_title || '',
+      record.transcript || '',
+    ].join(' '));
+    const matchedEvents: string[] = [];
+    for (const hint of profile.eventHints || []) {
+      const normHint = normalizeText(hint);
+      if (normHint.length >= 3 && rEventContext.includes(normHint)) {
+        matchedEvents.push(hint.trim());
+      }
+    }
+    if (matchedEvents.length > 0) {
+      score += Math.min(12, matchedEvents.length * 6);
+      evidence.push(`Historical event context match (${matchedEvents.slice(0, 2).join(', ')})`);
+    }
   }
 
   const clamped = Math.max(0, Math.min(100, Math.round(score)));

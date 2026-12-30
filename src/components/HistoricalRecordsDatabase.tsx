@@ -375,16 +375,38 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     setMatching(true);
     setBannerError(null);
     try {
-      const payloadProfiles = people.slice(0, 20).map((p) => ({
-        id: p.id,
-        firstName: p.firstName,
-        lastName: p.lastName,
-        maidenName: p.maidenName,
-        birthDate: p.birthDate,
-        deathDate: p.deathDate,
-        birthPlace: p.birthPlace,
-        deathPlace: p.deathPlace,
-      }));
+      const byId = new Map(people.map((p) => [p.id, p]));
+      const payloadProfiles = people.slice(0, 20).map((p) => {
+        const relatedNames: string[] = [];
+        for (const pid of p.parentIds || []) {
+          const rel = byId.get(pid);
+          if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
+        }
+        for (const sid of p.spouseIds || []) {
+          const rel = byId.get(sid);
+          if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
+        }
+        const eventHints: string[] = [
+          p.occupation,
+          p.birthPlace,
+          p.deathPlace,
+        ]
+          .map((x) => (x || '').trim())
+          .filter((x) => x.length >= 3);
+
+        return {
+          id: p.id,
+          firstName: p.firstName,
+          lastName: p.lastName,
+          maidenName: p.maidenName,
+          birthDate: p.birthDate,
+          deathDate: p.deathDate,
+          birthPlace: p.birthPlace,
+          deathPlace: p.deathPlace,
+          relatedNames: Array.from(new Set(relatedNames)).filter(Boolean),
+          eventHints: Array.from(new Set(eventHints)),
+        };
+      });
       const res = await apiFetchJson<{ results: ProfileMatchGroup[]; note: string }>('/api/historical-db/match', {
         method: 'POST',
         body: JSON.stringify({ profiles: payloadProfiles }),
@@ -662,15 +684,17 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               Add your server-only secrets <code className="font-mono font-semibold">SUPABASE_URL</code>,{' '}
               <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
               <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
-              <strong>Settings &gt; Secrets</strong> (never in browser code). Then run{' '}
-              <code className="font-mono">supabase/migrations/001_historical_records_schema.sql</code> and{' '}
-              <code className="font-mono">supabase/migrations/002_collection_importer_workflow.sql</code> in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
+              <strong>Settings &gt; Secrets</strong> (never in browser code). Then run migrations{' '}
+              <code className="font-mono">001_historical_records_schema.sql</code>,{' '}
+              <code className="font-mono">002_collection_importer_workflow.sql</code>, and{' '}
+              <code className="font-mono">003_source_connector_system.sql</code> in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
             </p>
           ) : (
             <p className="text-xs leading-relaxed">
-              Connected to Supabase, but the 12-module tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute{' '}
-              <code className="font-mono font-semibold">supabase/migrations/001_historical_records_schema.sql</code> followed by{' '}
-              <code className="font-mono font-semibold">supabase/migrations/002_collection_importer_workflow.sql</code>, then click <strong>Refresh</strong> above.
+              Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute{' '}
+              <code className="font-mono font-semibold">001_historical_records_schema.sql</code>,{' '}
+              <code className="font-mono font-semibold">002_collection_importer_workflow.sql</code>, and{' '}
+              <code className="font-mono font-semibold">003_source_connector_system.sql</code>, then click <strong>Refresh</strong> above.
             </p>
           )}
         </div>
@@ -960,7 +984,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 Match Family Tree Profiles to Historical Records
               </h3>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-                Compares up to 20 profiles from your active Firestore tree using phonetic Soundex, spelling variations, maiden names, date proximity, and location overlap. Uncertain identities are never auto-merged.
+                Compares up to 20 profiles from your active Firestore tree using full names, phonetic Soundex, spelling variations, birth/death dates, locations, family relationships (parents & spouses), and historical events. Uncertain identities are never auto-merged.
               </p>
             </div>
             <button

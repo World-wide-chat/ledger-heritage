@@ -19,9 +19,11 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Wifi,
   X,
   XCircle,
 } from 'lucide-react';
+import { HistoricalRecordSources } from './HistoricalRecordSources';
 import { isSafeHttpUrl } from '../lib/deepSearch';
 import { parseTreeFile } from '../lib/treeImport';
 import {
@@ -43,6 +45,7 @@ import {
 
 export type AdminPageTab =
   | 'collections'
+  | 'connectors'
   | 'import'
   | 'sources'
   | 'history'
@@ -823,6 +826,7 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
 
   const adminPages: Array<{ id: AdminPageTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'collections', label: 'Historical Collections', icon: FolderKanban, badge: adminData.stats.collectionsCount },
+    { id: 'connectors', label: 'Historical Record Sources', icon: Wifi },
     { id: 'import', label: 'Import Records', icon: FileUp },
     { id: 'sources', label: 'Manage Sources', icon: Globe },
     { id: 'history', label: 'Import History', icon: History, badge: adminData.importJobs.length },
@@ -1169,6 +1173,17 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
             )}
           </div>
         </div>
+      )}
+
+      {/* HISTORICAL RECORD SOURCES CONNECTOR DIRECTORY */}
+      {activePage === 'connectors' && (
+        <HistoricalRecordSources
+          collections={adminData.collections}
+          onRefreshOverview={onRefresh}
+          onRefreshStatus={onStatusRefresh}
+          onBannerError={onBannerError}
+          onBannerNotice={onBannerNotice}
+        />
       )}
 
       {/* PAGE 2: IMPORT RECORDS */}
