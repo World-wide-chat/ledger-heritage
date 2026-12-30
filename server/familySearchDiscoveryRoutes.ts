@@ -438,6 +438,63 @@ export function registerFamilySearchDiscoveryRoutes(
     }
   );
 
+  app.get(
+    '/api/familysearch/child-and-parents-relationships/:caprid/notes',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      if (!isValidId(caprid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'GET',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/notes`,
+        errorLabel: `child-and-parents notes for ${caprid}`,
+      });
+    }
+  );
+
+  app.post(
+    '/api/familysearch/child-and-parents-relationships/:caprid/notes',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      if (!isValidId(caprid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'POST',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/notes`,
+        contentType: FS_JSON_CONTENT_TYPE,
+        includeBody: true,
+        includeReason: true,
+        requireOrigin: true,
+        emptyOkPayload: { ok: true, childAndParentsRelationshipId: caprid },
+        errorLabel: `child-and-parents note creation for ${caprid}`,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/familysearch/child-and-parents-relationships/:caprid/notes/:nid',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      const nid = String(req.params['nid'] ?? '').trim();
+      if (!isValidId(caprid) || !isValidId(nid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship or Note ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'DELETE',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/notes/${encodeURIComponent(nid)}`,
+        includeReason: true,
+        requireOrigin: true,
+        emptyOkPayload: { ok: true, childAndParentsRelationshipId: caprid, noteId: nid, deleted: true },
+        errorLabel: `child-and-parents note ${nid}`,
+      });
+    }
+  );
+
   // ── Person Portrait & Sources ───────────────────────────────────────────────
 
   app.get('/api/familysearch/persons/:pid/portrait', async (req, res) => {
