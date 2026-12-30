@@ -115,6 +115,14 @@ async function forwardJsonRequest(
     Accept: config.accept ?? DEFAULT_ACCEPT,
   };
 
+  const rawAcceptLang = req.headers['accept-language'];
+  if (typeof rawAcceptLang === 'string') {
+    const cleanLang = rawAcceptLang.replace(/[\r\n]+/g, ' ').trim().slice(0, 64);
+    if (cleanLang && /^[A-Za-z0-9,.;=\-\s]+$/.test(cleanLang)) {
+      headers['Accept-Language'] = cleanLang;
+    }
+  }
+
   if (config.includeReason) {
     const reason = sanitizeReason(req);
     if (reason) headers['X-Reason'] = reason;
@@ -941,6 +949,23 @@ export function registerFamilySearchDiscoveryRoutes(
       requireOrigin: true,
       emptyOkPayload: { ok: true },
       errorLabel: 'name segments',
+    });
+  });
+
+  app.get('/api/familysearch/names/script', async (req, res) => {
+    const text = typeof req.query['text'] === 'string' ? req.query['text'].trim() : '';
+    if (!text) {
+      res.status(400).json({ error: 'Missing required query parameter: text.' });
+      return;
+    }
+    const qs = new URLSearchParams();
+    qs.set('text', text.slice(0, 500));
+    await forwardJsonRequest(req, res, opts, {
+      method: 'GET',
+      upstreamPath: '/platform/names/script',
+      query: qs,
+      accept: 'application/json',
+      errorLabel: 'name script',
     });
   });
 }
