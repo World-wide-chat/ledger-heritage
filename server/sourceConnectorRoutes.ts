@@ -333,6 +333,9 @@ interface NormalizedFetchedRecord {
   sourceUrl?: string | null;
   transcript?: string | null;
   relatedNames?: string[];
+  mediaUrl?: string | null;
+  mediaType?: 'photograph' | 'document' | 'certificate_scan' | 'map' | 'letter' | 'headstone' | 'clipping' | 'other';
+  mediaRights?: string | null;
   details?: Record<string, unknown>;
 }
 
@@ -501,7 +504,7 @@ async function fetchConnectorPage(
     if (!res.ok) throw new Error(`Library of Congress responded with HTTP ${res.status}`);
     const data = (await res.json()) as {
       pagination?: { next?: string | null };
-      results?: Array<{ title?: string; date?: string; location?: string[]; description?: string[]; url?: string; id?: string }>;
+      results?: Array<{ title?: string; date?: string; location?: string[]; description?: string[]; url?: string; id?: string; image_url?: string[] }>;
     };
     const items: NormalizedFetchedRecord[] = (data.results || [])
       .filter((r) => Boolean(r.title))
@@ -517,6 +520,9 @@ async function fetchConnectorPage(
         sourceTitle: deps.cleanStr(item.title, 200),
         sourceUrl: deps.cleanSafeUrl(item.url),
         transcript: (item.description || []).join(' ').slice(0, 2000) || null,
+        mediaUrl: deps.cleanSafeUrl(item.image_url?.[0]),
+        mediaType: 'document',
+        mediaRights: 'Library of Congress Open Archive Rights Metadata',
       }));
     const hasMore = Boolean(data.pagination?.next) && items.length > 0;
     return { items, nextCursor: hasMore ? String(page + 1) : null, hasMore, requestUrl };
@@ -613,6 +619,7 @@ async function fetchConnectorPage(
       .map((s) => {
         const cleanTitle = String(s.title || '').replace(/^File:/i, '').replace(/\.[^.]+$/, '');
         const cleanSnippet = String(s.snippet || '').replace(/<[^>]+>/g, '');
+        const fileSlug = String(s.title || '').replace(/^File:/i, '').replace(/ /g, '_');
         return {
           moduleType: 'media',
           collectionCategory: catMeta?.collectionCategory || 'historical_newspapers',
@@ -622,6 +629,11 @@ async function fetchConnectorPage(
           sourceTitle: `Wikimedia Commons: ${cleanTitle}`.slice(0, 200),
           sourceUrl: s.title ? `https://commons.wikimedia.org/wiki/${encodeURIComponent(s.title.replace(/ /g, '_'))}` : null,
           transcript: deps.cleanNullableStr(cleanSnippet, 1500),
+          mediaUrl: fileSlug
+            ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileSlug)}?width=480`
+            : null,
+          mediaType: 'photograph',
+          mediaRights: 'Wikimedia Commons Public Domain / Creative Commons (see source URL)',
         };
       });
     const hasMore = Boolean(data.continue?.sroffset) && items.length > 0;
@@ -961,8 +973,19 @@ async function insertNormalizedBatch(
       source_url: recPayload.source_url as string | null,
       reference_code: recPayload.reference_code as string | null,
       confidence: 'secondary',
+      accessed_at: new Date().toISOString().slice(0, 10),
       created_by: opts.userId,
     });
+
+    if (r.mediaUrl && deps.cleanSafeUrl(r.mediaUrl)) {
+      await supabase.from('historical_media').upsert({
+        record_id: newId,
+        media_type: r.mediaType || 'document',
+        file_url: deps.cleanSafeUrl(r.mediaUrl),
+        caption: deps.cleanNullableStr(r.sourceTitle, 400),
+        rights_statement: deps.cleanNullableStr(r.mediaRights || opts.licenseNote, 240),
+      });
+    }
 
     if (existingDup.data?.id) {
       duplicates++;

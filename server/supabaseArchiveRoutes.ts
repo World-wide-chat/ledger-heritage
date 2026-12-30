@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  compareRecordWithProfile,
   computeRecordDedupeHash,
   expandNameVariants,
   extractYear,
@@ -428,6 +429,8 @@ interface IncomingImportRecord {
   country?: string;
   stateProvince?: string;
   county?: string;
+  city?: string;
+  familySummary?: string;
   relatedNames?: string[] | string;
   referenceCode?: string;
   sourceTitle?: string;
@@ -668,6 +671,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         totalRecords: 0,
         totalCollections: 0,
         totalRepositories: 0,
+        connectedSources: [],
         modules: HISTORICAL_MODULES.map((m) => ({ ...m, count: 0 })),
       });
     }
@@ -690,6 +694,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
             totalRecords: 0,
             totalCollections: 0,
             totalRepositories: 0,
+            connectedSources: [],
             modules: HISTORICAL_MODULES.map((m) => ({ ...m, count: 0 })),
           });
         }
@@ -700,7 +705,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         });
       }
 
-      const [adminFlag, adminCountRes, recCountRes, colCountRes, repoCountRes, citCountRes] =
+      const [adminFlag, adminCountRes, recCountRes, colCountRes, repoCountRes, citCountRes, intRes] =
         await Promise.all([
           isAdminUser(supabase, user),
           supabase.from('admin_users').select('id', { count: 'exact', head: true }).eq('active', true),
@@ -708,7 +713,43 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           supabase.from('historical_collections').select('id', { count: 'exact', head: true }),
           supabase.from('archive_repositories').select('id', { count: 'exact', head: true }),
           supabase.from('source_citations').select('id', { count: 'exact', head: true }),
+          supabase
+            .from('api_integrations')
+            .select('provider_key, display_name, auth_env_var, enabled, last_synced_at, last_status, records_imported')
+            .order('display_name', { ascending: true }),
         ]);
+
+      let integrationRows = intRes.data as Array<{
+        provider_key: string;
+        display_name: string;
+        auth_env_var?: string | null;
+        enabled?: boolean;
+        last_synced_at?: string | null;
+        last_status?: string | null;
+        records_imported?: number;
+      }> | null;
+
+      if (intRes.error && isMissingColumnError(intRes.error)) {
+        const fallbackInt = await supabase
+          .from('api_integrations')
+          .select('provider_key, display_name, auth_env_var, enabled, last_synced_at, last_status')
+          .order('display_name', { ascending: true });
+        integrationRows = fallbackInt.data || [];
+      }
+
+      const connectedSources = (integrationRows || [])
+        .filter((row) => {
+          if (row.enabled === false) return false;
+          if (!row.auth_env_var) return true;
+          return Boolean((process.env[row.auth_env_var] || '').trim());
+        })
+        .map((row) => ({
+          providerKey: row.provider_key,
+          displayName: row.display_name,
+          recordsImported: Number(row.records_imported || 0),
+          lastSyncedAt: row.last_synced_at || null,
+          requiresKey: Boolean(row.auth_env_var),
+        }));
 
       const moduleCounts = await Promise.all(
         HISTORICAL_MODULES.map(async (m) => {
@@ -742,6 +783,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         totalRecords: recCountRes.count ?? 0,
         totalCollections: colCountRes.count ?? 0,
         totalRepositories: repoCountRes.count ?? 0,
+        connectedSources,
         modules: moduleCounts,
       });
     } catch (err) {
@@ -750,7 +792,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     }
   });
 
-  // 2. Worldwide Search with Spelling / Historical Name Variations & Living-Person Redaction
+  // 2. Worldwide Search with Spelling Variations, Family/Place/Event Filters, Media/Citations & Living-Person Redaction
   app.get('/api/historical-db/search', async (req: Request, res: Response) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -768,129 +810,238 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     const surname = cleanFilterToken(req.query.surname, 60);
     const maidenName = cleanFilterToken(req.query.maidenName, 60);
     const qText = cleanFilterToken(req.query.q, 120);
+    const birthPlace = cleanFilterToken(req.query.birthPlace, 100);
+    const residence = cleanFilterToken(req.query.residence, 100);
     const location = cleanFilterToken(req.query.location, 100);
     const country = cleanFilterToken(req.query.country, 80);
     const stateProvince = cleanFilterToken(req.query.state, 80);
     const county = cleanFilterToken(req.query.county, 80);
+    const city = cleanFilterToken(req.query.city, 80);
+    const parentName = cleanFilterToken(req.query.parentName, 80);
+    const spouseName = cleanFilterToken(req.query.spouseName, 80);
+    const childName = cleanFilterToken(req.query.childName, 80);
+    const eventKeyword = cleanFilterToken(req.query.eventKeyword, 100);
     const moduleType = cleanStr(req.query.moduleType, 30);
     const collectionCategory = cleanStr(req.query.collectionCategory, 40) as CollectionCategory;
     const collectionId = isUuid(req.query.collectionId) ? String(req.query.collectionId) : '';
+    const sourceProviderKey = cleanFilterToken(req.query.sourceProviderKey, 60);
+    const hasMediaOnly = req.query.hasMediaOnly === 'true';
     const birthYear = extractYear(req.query.birthYear as string);
     const deathYear = extractYear(req.query.deathYear as string);
     const eventYearFrom = extractYear(req.query.yearFrom as string);
     const eventYearTo = extractYear(req.query.yearTo as string);
     const includeVariants = req.query.includeVariants !== 'false';
-    const yearTolerance = Math.min(10, Math.max(0, Number(req.query.yearTolerance ?? 2) || 2));
-    const pageLimit = Math.min(100, Math.max(1, Number(req.query.limit ?? 30) || 30));
+    const rawTol = req.query.yearTolerance !== undefined ? Number(req.query.yearTolerance) : 2;
+    const yearTolerance = Number.isFinite(rawTol) ? Math.min(15, Math.max(0, Math.trunc(rawTol))) : 2;
+    const sortByRaw = cleanStr(req.query.sortBy, 30);
+    const sortBy = ['newest', 'oldest_event', 'newest_event', 'name_asc', 'name_desc'].includes(sortByRaw)
+      ? sortByRaw
+      : 'newest';
+    const pageLimit = Math.min(100, Math.max(1, Number(req.query.limit ?? 24) || 24));
     const offset = Math.max(0, Number(req.query.offset ?? 0) || 0);
 
     try {
-      let hiddenCollectionIds: Set<string> | null = null;
+      let hiddenCollectionIds: string[] = [];
       if (!admin) {
         const colRes = await supabase
           .from('historical_collections')
           .select('id, is_public, approval_status')
           .limit(500);
         if (!colRes.error && colRes.data) {
-          hiddenCollectionIds = new Set(
-            colRes.data
-              .filter(
-                (c: { id: string; is_public?: boolean; approval_status?: string }) =>
-                  !c.is_public || (c.approval_status && c.approval_status !== 'approved')
-              )
-              .map((c: { id: string }) => c.id)
+          hiddenCollectionIds = colRes.data
+            .filter(
+              (c: { id: string; is_public?: boolean; approval_status?: string }) =>
+                !c.is_public || (c.approval_status && c.approval_status !== 'approved')
+            )
+            .map((c: { id: string }) => c.id);
+        }
+      }
+
+      let mediaRecordIds: string[] | null = null;
+      if (hasMediaOnly) {
+        const mediaRows = await supabase
+          .from('historical_media')
+          .select('record_id')
+          .not('file_url', 'is', null)
+          .limit(1000);
+        if (!mediaRows.error) {
+          mediaRecordIds = (mediaRows.data || [])
+            .map((m: { record_id: string }) => m.record_id)
+            .filter(Boolean);
+          if (mediaRecordIds.length === 0) {
+            return res.json({
+              records: [],
+              total: 0,
+              offset,
+              limit: pageLimit,
+              page: 1,
+              totalPages: 1,
+              includeVariants,
+            });
+          }
+        }
+      }
+
+      const executeSearch = async (useV4Cols: boolean, useV3Cols: boolean) => {
+        let query = supabase
+          .from('historical_records')
+          .select('*', { count: 'exact' });
+
+        if (!admin) {
+          query = query.eq('is_public', true).eq('is_private', false);
+          if (hiddenCollectionIds.length > 0 && hiddenCollectionIds.length <= 100) {
+            const formatted = `(${hiddenCollectionIds.join(',')})`;
+            query = query.or(`collection_id.is.null,collection_id.not.in.${formatted}`);
+          }
+        }
+
+        if (mediaRecordIds) {
+          query = query.in('id', mediaRecordIds);
+        }
+
+        if (moduleType && moduleType !== 'all' && VALID_MODULE_SET.has(moduleType as HistoricalModuleType)) {
+          query = query.eq('module_type', moduleType);
+        }
+
+        if (collectionId) {
+          query = query.eq('collection_id', collectionId);
+        }
+
+        if (collectionCategory && VALID_CATEGORY_SET.has(collectionCategory)) {
+          query = query.eq('collection_category', collectionCategory);
+        }
+
+        if (sourceProviderKey && useV3Cols) {
+          query = query.eq('source_provider_key', sourceProviderKey);
+        }
+
+        if (firstName) {
+          if (includeVariants) {
+            const sx = soundex(firstName);
+            const variants = expandNameVariants(firstName).slice(0, 6);
+            const ors = [`first_name.ilike.%${firstName}%`, `full_name.ilike.%${firstName}%`];
+            if (sx) ors.push(`first_name_soundex.eq.${sx}`);
+            for (const v of variants) {
+              const safeV = cleanFilterToken(v, 40);
+              if (safeV) ors.push(`first_name.ilike.%${safeV}%`);
+            }
+            query = query.or(ors.join(','));
+          } else {
+            query = query.ilike('first_name', `%${firstName}%`);
+          }
+        }
+
+        if (middleName) {
+          query = query.ilike('middle_name', `%${middleName}%`);
+        }
+
+        if (surname) {
+          if (includeVariants) {
+            const sx = soundex(surname);
+            const ors = [`surname.ilike.%${surname}%`, `maiden_name.ilike.%${surname}%`, `full_name.ilike.%${surname}%`];
+            if (sx) ors.push(`surname_soundex.eq.${sx}`);
+            query = query.or(ors.join(','));
+          } else {
+            query = query.or(`surname.ilike.%${surname}%,maiden_name.ilike.%${surname}%`);
+          }
+        }
+
+        if (maidenName) {
+          const sx = soundex(maidenName);
+          if (includeVariants && sx) {
+            query = query.or(`maiden_name.ilike.%${maidenName}%,surname.ilike.%${maidenName}%,surname_soundex.eq.${sx}`);
+          } else {
+            query = query.ilike('maiden_name', `%${maidenName}%`);
+          }
+        }
+
+        if (qText) {
+          query = query.or(
+            `full_name.ilike.%${qText}%,event_location.ilike.%${qText}%,source_title.ilike.%${qText}%,reference_code.ilike.%${qText}%,transcript.ilike.%${qText}%`
           );
         }
-      }
 
-      let query = supabase
-        .from('historical_records')
-        .select('*', { count: 'exact' });
-
-      if (!admin) {
-        query = query.eq('is_public', true).eq('is_private', false);
-      }
-
-      if (moduleType && moduleType !== 'all' && VALID_MODULE_SET.has(moduleType as HistoricalModuleType)) {
-        query = query.eq('module_type', moduleType);
-      }
-
-      if (collectionId) {
-        query = query.eq('collection_id', collectionId);
-      }
-
-      if (collectionCategory && VALID_CATEGORY_SET.has(collectionCategory)) {
-        query = query.eq('collection_category', collectionCategory);
-      }
-
-      if (firstName) {
-        if (includeVariants) {
-          const sx = soundex(firstName);
-          const variants = expandNameVariants(firstName).slice(0, 6);
-          const ors = [`first_name.ilike.%${firstName}%`, `full_name.ilike.%${firstName}%`];
-          if (sx) ors.push(`first_name_soundex.eq.${sx}`);
-          for (const v of variants) {
-            const safeV = cleanFilterToken(v, 40);
-            if (safeV) ors.push(`first_name.ilike.%${safeV}%`);
+        if (birthPlace) {
+          query = query.ilike('birth_place', `%${birthPlace}%`);
+        }
+        if (residence) {
+          const resOrs = [
+            `event_location.ilike.%${residence}%`,
+            `death_place.ilike.%${residence}%`,
+            `county.ilike.%${residence}%`,
+            `state_province.ilike.%${residence}%`,
+          ];
+          if (useV4Cols) resOrs.push(`city.ilike.%${residence}%`);
+          query = query.or(resOrs.join(','));
+        }
+        if (location) {
+          const locOrs = [
+            `event_location.ilike.%${location}%`,
+            `birth_place.ilike.%${location}%`,
+            `death_place.ilike.%${location}%`,
+            `county.ilike.%${location}%`,
+            `state_province.ilike.%${location}%`,
+            `country.ilike.%${location}%`,
+          ];
+          if (useV4Cols) locOrs.push(`city.ilike.%${location}%`);
+          query = query.or(locOrs.join(','));
+        }
+        if (country) query = query.ilike('country', `%${country}%`);
+        if (stateProvince) query = query.ilike('state_province', `%${stateProvince}%`);
+        if (county) query = query.ilike('county', `%${county}%`);
+        if (city) {
+          if (useV4Cols) {
+            query = query.or(`city.ilike.%${city}%,event_location.ilike.%${city}%,birth_place.ilike.%${city}%`);
+          } else {
+            query = query.or(`event_location.ilike.%${city}%,birth_place.ilike.%${city}%`);
           }
-          query = query.or(ors.join(','));
+        }
+
+        for (const relTerm of [parentName, spouseName, childName].filter(Boolean)) {
+          const relOrs = [`transcript.ilike.%${relTerm}%`, `related_names.cs.{${relTerm}}`];
+          if (useV4Cols) relOrs.push(`family_summary.ilike.%${relTerm}%`);
+          query = query.or(relOrs.join(','));
+        }
+
+        if (eventKeyword) {
+          query = query.or(
+            `subtype.ilike.%${eventKeyword}%,source_title.ilike.%${eventKeyword}%,transcript.ilike.%${eventKeyword}%,event_location.ilike.%${eventKeyword}%`
+          );
+        }
+
+        if (birthYear !== null) {
+          query = query.gte('birth_year', birthYear - yearTolerance).lte('birth_year', birthYear + yearTolerance);
+        }
+        if (deathYear !== null) {
+          query = query.gte('death_year', deathYear - yearTolerance).lte('death_year', deathYear + yearTolerance);
+        }
+        if (eventYearFrom !== null) query = query.gte('event_year', eventYearFrom);
+        if (eventYearTo !== null) query = query.lte('event_year', eventYearTo);
+
+        if (sortBy === 'oldest_event') {
+          query = query.order('event_year', { ascending: true, nullsFirst: false }).order('created_at', { ascending: false });
+        } else if (sortBy === 'newest_event') {
+          query = query.order('event_year', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false });
+        } else if (sortBy === 'name_asc') {
+          query = query.order('full_name', { ascending: true });
+        } else if (sortBy === 'name_desc') {
+          query = query.order('full_name', { ascending: false });
         } else {
-          query = query.ilike('first_name', `%${firstName}%`);
+          query = query.order('created_at', { ascending: false });
+        }
+
+        return query.range(offset, offset + pageLimit - 1);
+      };
+
+      let result = await executeSearch(true, true);
+      if (result.error && isMissingColumnError(result.error)) {
+        result = await executeSearch(false, true);
+        if (result.error && isMissingColumnError(result.error)) {
+          result = await executeSearch(false, false);
         }
       }
 
-      if (middleName) {
-        query = query.ilike('middle_name', `%${middleName}%`);
-      }
-
-      if (surname) {
-        if (includeVariants) {
-          const sx = soundex(surname);
-          const ors = [`surname.ilike.%${surname}%`, `maiden_name.ilike.%${surname}%`, `full_name.ilike.%${surname}%`];
-          if (sx) ors.push(`surname_soundex.eq.${sx}`);
-          query = query.or(ors.join(','));
-        } else {
-          query = query.or(`surname.ilike.%${surname}%,maiden_name.ilike.%${surname}%`);
-        }
-      }
-
-      if (maidenName) {
-        const sx = soundex(maidenName);
-        if (includeVariants && sx) {
-          query = query.or(`maiden_name.ilike.%${maidenName}%,surname.ilike.%${maidenName}%,surname_soundex.eq.${sx}`);
-        } else {
-          query = query.ilike('maiden_name', `%${maidenName}%`);
-        }
-      }
-
-      if (qText) {
-        query = query.or(
-          `full_name.ilike.%${qText}%,event_location.ilike.%${qText}%,source_title.ilike.%${qText}%,reference_code.ilike.%${qText}%,transcript.ilike.%${qText}%`
-        );
-      }
-
-      if (location) {
-        query = query.or(
-          `event_location.ilike.%${location}%,birth_place.ilike.%${location}%,death_place.ilike.%${location}%,county.ilike.%${location}%,state_province.ilike.%${location}%,country.ilike.%${location}%`
-        );
-      }
-      if (country) query = query.ilike('country', `%${country}%`);
-      if (stateProvince) query = query.ilike('state_province', `%${stateProvince}%`);
-      if (county) query = query.ilike('county', `%${county}%`);
-
-      if (birthYear !== null) {
-        query = query.gte('birth_year', birthYear - yearTolerance).lte('birth_year', birthYear + yearTolerance);
-      }
-      if (deathYear !== null) {
-        query = query.gte('death_year', deathYear - yearTolerance).lte('death_year', deathYear + yearTolerance);
-      }
-      if (eventYearFrom !== null) query = query.gte('event_year', eventYearFrom);
-      if (eventYearTo !== null) query = query.lte('event_year', eventYearTo);
-
-      const { data, error, count } = await query
-        .order('created_at', { ascending: false })
-        .range(offset, offset + pageLimit - 1);
-
+      const { data, error, count } = result;
       if (error) {
         if (isMissingTableError(error)) {
           return res.status(503).json({
@@ -903,16 +1054,102 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         return res.status(500).json({ error: 'Failed to search historical records.' });
       }
 
+      const hiddenSet = new Set(hiddenCollectionIds);
       const visibleRows = (data || []).filter((row: Record<string, unknown>) => {
-        if (admin || !hiddenCollectionIds || !row.collection_id) return true;
-        return !hiddenCollectionIds.has(String(row.collection_id));
+        if (admin || hiddenSet.size === 0 || !row.collection_id) return true;
+        return !hiddenSet.has(String(row.collection_id));
       });
-      const records = visibleRows.map((row) => redactLivingRecord(row as RecordCandidateRow, admin));
+      const redactedRecords = visibleRows.map((row) => redactLivingRecord(row as RecordCandidateRow, admin));
+
+      // Batch-fetch citations, legal media thumbnails, collections & repositories for returned page
+      const unmaskedIds = redactedRecords
+        .filter((r) => admin || (!r.is_living && !r.is_private))
+        .map((r) => r.id);
+      const collectionIds = Array.from(
+        new Set(visibleRows.map((r) => r.collection_id).filter((v): v is string => typeof v === 'string' && v.length > 0))
+      );
+      const repositoryIds = Array.from(
+        new Set(visibleRows.map((r) => r.repository_id).filter((v): v is string => typeof v === 'string' && v.length > 0))
+      );
+
+      const [citRes, medRes, colMetaRes, repoMetaRes] = await Promise.all([
+        unmaskedIds.length > 0
+          ? supabase
+              .from('source_citations')
+              .select('record_id, citation_text, confidence, accessed_at')
+              .in('record_id', unmaskedIds)
+          : Promise.resolve({ data: [] }),
+        unmaskedIds.length > 0
+          ? supabase
+              .from('historical_media')
+              .select('record_id, media_type, file_url, caption, rights_statement')
+              .in('record_id', unmaskedIds)
+          : Promise.resolve({ data: [] }),
+        collectionIds.length > 0
+          ? supabase
+              .from('historical_collections')
+              .select('id, title')
+              .in('id', collectionIds)
+          : Promise.resolve({ data: [] }),
+        repositoryIds.length > 0
+          ? supabase
+              .from('archive_repositories')
+              .select('id, name')
+              .in('id', repositoryIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      const citByRec = new Map<string, { citation_text: string; confidence?: string; accessed_at?: string | null }>();
+      for (const c of (citRes.data || []) as Array<{ record_id: string; citation_text: string; confidence?: string; accessed_at?: string | null }>) {
+        if (!citByRec.has(c.record_id)) citByRec.set(c.record_id, c);
+      }
+
+      const medByRec = new Map<string, { media_type?: string; file_url?: string | null; caption?: string | null; rights_statement?: string | null }>();
+      for (const m of (medRes.data || []) as Array<{ record_id: string; media_type?: string; file_url?: string | null; caption?: string | null; rights_statement?: string | null }>) {
+        if (!medByRec.has(m.record_id)) medByRec.set(m.record_id, m);
+      }
+
+      const colById = new Map<string, string>();
+      for (const c of (colMetaRes.data || []) as Array<{ id: string; title: string }>) {
+        colById.set(c.id, c.title);
+      }
+
+      const repoById = new Map<string, string>();
+      for (const r of (repoMetaRes.data || []) as Array<{ id: string; name: string }>) {
+        repoById.set(r.id, r.name);
+      }
+
+      const enriched = redactedRecords.map((rec) => {
+        const masked = !admin && (rec.is_living || rec.is_private);
+        const cit = masked ? undefined : citByRec.get(rec.id);
+        const med = masked ? undefined : medByRec.get(rec.id);
+        const colId = typeof rec.collection_id === 'string' ? rec.collection_id : '';
+        const repoId = typeof rec.repository_id === 'string' ? rec.repository_id : '';
+        return {
+          ...rec,
+          primary_citation: cit?.citation_text || null,
+          citation_confidence: cit?.confidence || null,
+          accessed_at: cit?.accessed_at || (typeof rec.created_at === 'string' ? rec.created_at : null),
+          media_url: med?.file_url ? cleanSafeUrl(med.file_url) : null,
+          media_type: med?.media_type || null,
+          media_caption: med?.caption || null,
+          media_rights: med?.rights_statement || null,
+          collection_title: colId ? colById.get(colId) || null : null,
+          repository_name: repoId ? repoById.get(repoId) || null : null,
+        };
+      });
+
+      const totalCount = typeof count === 'number' ? count : enriched.length;
+      const totalPages = Math.max(1, Math.ceil(totalCount / pageLimit));
+      const page = Math.floor(offset / pageLimit) + 1;
+
       return res.json({
-        records,
-        total: admin ? count ?? records.length : Math.min(count ?? records.length, records.length),
+        records: enriched,
+        total: totalCount,
         offset,
         limit: pageLimit,
+        page,
+        totalPages,
         includeVariants,
       });
     } catch (err) {
@@ -921,7 +1158,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     }
   });
 
-  // 3. Record Detail (with linked module-specific table & citations)
+  // 3. Record Detail (with linked module-specific table, legal media, citations & collection/repository)
   app.get('/api/historical-db/records/:id', async (req: Request, res: Response) => {
     const supabase = getSupabaseClient();
     if (!supabase) return res.status(503).json({ error: 'Supabase PostgreSQL is not configured.' });
@@ -942,10 +1179,11 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
       }
 
       const moduleMeta = HISTORICAL_MODULES.find((m) => m.id === rec.module_type);
-      const [detailRes, citationsRes, collectionRes, repoRes] = await Promise.all([
+      const [detailRes, mediaRes, citationsRes, collectionRes, repoRes] = await Promise.all([
         moduleMeta?.detailTable
           ? supabase.from(moduleMeta.detailTable).select('*').eq('record_id', rec.id).maybeSingle()
           : Promise.resolve({ data: null }),
+        supabase.from('historical_media').select('*').eq('record_id', rec.id).maybeSingle(),
         supabase.from('source_citations').select('*').eq('record_id', rec.id).limit(20),
         rec.collection_id
           ? supabase.from('historical_collections').select('*').eq('id', rec.collection_id).maybeSingle()
@@ -957,17 +1195,103 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
 
       const redacted = redactLivingRecord(rec as RecordCandidateRow, admin);
       const isMasked = !admin && (redacted.is_living || redacted.is_private);
+      const citations = isMasked ? [] : citationsRes.data || [];
+      const accessedAt = citations[0]?.accessed_at || rec.created_at || null;
 
       return res.json({
         record: redacted,
         details: isMasked ? null : detailRes.data || null,
-        citations: isMasked ? [] : citationsRes.data || [],
+        media: isMasked ? null : mediaRes.data || null,
+        citations,
         collection: collectionRes.data || null,
         repository: repoRes.data || null,
+        accessedAt,
       });
     } catch (err) {
       console.error('Record detail error:', err);
       return res.status(500).json({ error: 'Failed to load record details.' });
+    }
+  });
+
+  // 3b. Single Record vs. Family Tree Person Comparison (NEVER auto-merges or auto-attaches)
+  app.post('/api/historical-db/records/:id/compare', async (req: Request, res: Response) => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return res.status(503).json({ error: 'Supabase PostgreSQL is not configured.' });
+    if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid record id.' });
+
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in to compare against your family tree.' });
+    const admin = await isAdminUser(supabase, user);
+
+    const raw = req.body?.profile;
+    if (!raw || typeof raw !== 'object') {
+      return res.status(400).json({ error: 'Provide a tree person profile to compare.' });
+    }
+
+    try {
+      const { data: rec, error } = await supabase
+        .from('historical_records')
+        .select('*')
+        .eq('id', req.params.id)
+        .maybeSingle();
+      if (error || !rec) return res.status(404).json({ error: 'Record not found.' });
+      if (!admin && (!rec.is_public || rec.is_private)) {
+        return res.status(403).json({ error: 'Access denied.' });
+      }
+
+      const living = isLikelyLiving({
+        isLiving: rec.is_living,
+        birthYear: rec.birth_year,
+        birthDate: rec.birth_date,
+        deathYear: rec.death_year,
+        deathDate: rec.death_date,
+      });
+      if (!admin && living) {
+        return res.json({
+          recordId: rec.id,
+          protected: true,
+          score: 0,
+          confidenceLevel: 'low',
+          evidence: [],
+          differences: ['This record refers to a living individual and is protected from comparison.'],
+          autoMerged: false,
+        });
+      }
+
+      const moduleMeta = HISTORICAL_MODULES.find((m) => m.id === rec.module_type);
+      const detailRes = moduleMeta?.detailTable
+        ? await supabase.from(moduleMeta.detailTable).select('*').eq('record_id', rec.id).maybeSingle()
+        : { data: null };
+
+      const profile: ProfileQueryInput = {
+        id: cleanStr(raw.id, 128),
+        firstName: cleanFilterToken(raw.firstName, 60),
+        middleName: cleanFilterToken(raw.middleName, 60),
+        lastName: cleanFilterToken(raw.lastName, 60),
+        maidenName: cleanFilterToken(raw.maidenName, 60),
+        birthDate: cleanStr(raw.birthDate, 40),
+        deathDate: cleanStr(raw.deathDate, 40),
+        birthPlace: cleanStr(raw.birthPlace, 120),
+        deathPlace: cleanStr(raw.deathPlace, 120),
+        location: cleanStr(raw.location, 120),
+        relatedNames: cleanStrArray(raw.relatedNames, 20, 120),
+        eventHints: cleanStrArray(raw.eventHints, 15, 120),
+      };
+
+      const comparison = compareRecordWithProfile(
+        profile,
+        rec as RecordCandidateRow,
+        detailRes.data as Record<string, unknown> | null
+      );
+
+      return res.json({
+        recordId: rec.id,
+        protected: false,
+        ...comparison,
+      });
+    } catch (err) {
+      console.error('Record compare error:', err);
+      return res.status(500).json({ error: 'Failed to compare record with family tree person.' });
     }
   });
 
@@ -1644,6 +1968,23 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           }
         }
 
+        const relatedArr = cleanStrArray(raw.relatedNames, 20, 120);
+        const detailObj = (raw.details && typeof raw.details === 'object' ? raw.details : {}) as Record<string, unknown>;
+        const extraFamilyNames: string[] = [];
+        for (const fk of ['fatherName', 'motherName', 'spouseName', 'headOfHousehold']) {
+          if (typeof detailObj[fk] === 'string' && detailObj[fk].trim()) extraFamilyNames.push(detailObj[fk].trim());
+        }
+        if (Array.isArray(detailObj.spouseNames)) {
+          for (const s of detailObj.spouseNames) {
+            if (typeof s === 'string' && s.trim()) extraFamilyNames.push(s.trim());
+          }
+        }
+        const mergedRelated = Array.from(new Set([...relatedArr, ...extraFamilyNames])).slice(0, 20);
+        const familySummary = cleanNullableStr(
+          raw.familySummary || mergedRelated.join('; '),
+          500
+        );
+
         const recordPayload: Record<string, unknown> = {
           collection_id: collectionId,
           repository_id: repositoryId,
@@ -1670,7 +2011,9 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           country: cleanNullableStr(raw.country, 100),
           state_province: cleanNullableStr(raw.stateProvince, 100),
           county: cleanNullableStr(raw.county, 100),
-          related_names: cleanStrArray(raw.relatedNames, 20, 120),
+          city: cleanNullableStr(raw.city, 100),
+          family_summary: familySummary,
+          related_names: mergedRelated,
           reference_code: referenceCode,
           source_title: cleanNullableStr(raw.sourceTitle, 220) ?? sourceName,
           source_url: recSourceUrl,
@@ -1684,8 +2027,13 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
 
         let insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
         if (insertRes.error && isMissingColumnError(insertRes.error)) {
-          delete recordPayload.collection_category;
+          delete recordPayload.city;
+          delete recordPayload.family_summary;
           insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
+          if (insertRes.error && isMissingColumnError(insertRes.error)) {
+            delete recordPayload.collection_category;
+            insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
+          }
         }
 
         if (insertRes.error || !insertRes.data?.id) {

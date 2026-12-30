@@ -59,6 +59,14 @@ export interface HistoricalModuleInfo {
   count: number;
 }
 
+export interface ConnectedSourceSummary {
+  providerKey: string;
+  displayName: string;
+  recordsImported: number;
+  lastSyncedAt: string | null;
+  requiresKey: boolean;
+}
+
 export interface HistoricalDbStatus {
   configured: boolean;
   schemaReady: boolean;
@@ -68,6 +76,7 @@ export interface HistoricalDbStatus {
   totalRecords: number;
   totalCollections: number;
   totalRepositories: number;
+  connectedSources?: ConnectedSourceSummary[];
   modules: HistoricalModuleInfo[];
   error?: string;
 }
@@ -97,15 +106,50 @@ export interface HistoricalDbRecord {
   country?: string | null;
   state_province?: string | null;
   county?: string | null;
+  city?: string | null;
+  family_summary?: string | null;
   related_names?: string[];
   reference_code?: string | null;
   source_title?: string | null;
   source_url?: string | null;
+  source_provider_key?: string | null;
+  license_note?: string | null;
   transcript?: string | null;
   is_living?: boolean;
   is_private?: boolean;
   is_public?: boolean;
   created_at?: string;
+  primary_citation?: string | null;
+  citation_confidence?: string | null;
+  accessed_at?: string | null;
+  media_url?: string | null;
+  media_type?: string | null;
+  media_caption?: string | null;
+  media_rights?: string | null;
+  collection_title?: string | null;
+  repository_name?: string | null;
+}
+
+export interface HistoricalMediaRow {
+  record_id: string;
+  media_type: string;
+  file_url?: string | null;
+  storage_path?: string | null;
+  mime_type?: string | null;
+  photographer_or_creator?: string | null;
+  date_taken?: string | null;
+  caption?: string | null;
+  rights_statement?: string | null;
+}
+
+export interface RecordComparisonResult {
+  recordId: string;
+  protected: boolean;
+  score: number;
+  confidenceLevel: 'high' | 'moderate' | 'low';
+  evidence: string[];
+  differences: string[];
+  autoMerged: false;
 }
 
 export interface HistoricalCollection {

@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Database,
   ExternalLink,
+  Eye,
   FileUp,
+  Image as ImageIcon,
   Loader2,
   Lock,
   Plus,
   RefreshCw,
+  Scale,
   Search,
   Shield,
   Sparkles,
@@ -25,12 +31,15 @@ import {
   collectionCategoryLabel,
   moduleLabel,
   type AdminOverviewData,
+  type ArchiveRepository,
   type CollectionCategory,
   type HistoricalCollection,
   type HistoricalDbRecord,
   type HistoricalDbStatus,
+  type HistoricalMediaRow,
   type HistoricalModuleType,
   type ProfileMatchGroup,
+  type RecordComparisonResult,
 } from '../lib/historicalDbClient';
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { MAX_LENGTHS, type Person } from '../types';
@@ -139,20 +148,34 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
 
-  // Search state
+  // Search state (Worldwide Genealogy Search Engine)
   const [firstName, setFirstName] = useState('');
   const [middleName, setMiddleName] = useState('');
   const [surname, setSurname] = useState('');
   const [maidenName, setMaidenName] = useState('');
   const [birthYear, setBirthYear] = useState('');
   const [deathYear, setDeathYear] = useState('');
-  const [location, setLocation] = useState('');
-  const [country, setCountry] = useState('');
-  const [stateProvince, setStateProvince] = useState('');
+  const [yearFrom, setYearFrom] = useState('');
+  const [yearTo, setYearTo] = useState('');
+  const [yearTolerance, setYearTolerance] = useState('2');
+  const [birthPlace, setBirthPlace] = useState('');
+  const [residence, setResidence] = useState('');
+  const [city, setCity] = useState('');
   const [county, setCounty] = useState('');
+  const [stateProvince, setStateProvince] = useState('');
+  const [country, setCountry] = useState('');
+  const [parentName, setParentName] = useState('');
+  const [spouseName, setSpouseName] = useState('');
+  const [childName, setChildName] = useState('');
+  const [eventKeyword, setEventKeyword] = useState('');
   const [moduleFilter, setModuleFilter] = useState<'all' | HistoricalModuleType>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | CollectionCategory>('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest_event' | 'newest_event' | 'name_asc' | 'name_desc'>('newest');
+  const [hasMediaOnly, setHasMediaOnly] = useState(false);
   const [includeVariants, setIncludeVariants] = useState(true);
+  const [searchPage, setSearchPage] = useState(1);
+  const [searchTotalPages, setSearchTotalPages] = useState(1);
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<HistoricalDbRecord[]>([]);
   const [searchTotal, setSearchTotal] = useState(0);
@@ -161,14 +184,28 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   const [mergeTargetById, setMergeTargetById] = useState<Record<string, string>>({});
   const [citingId, setCitingId] = useState<string | null>(null);
 
-  // Record detail modal
+  // Record detail modal & single-record comparison state
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState<{
     record: HistoricalDbRecord;
     details: Record<string, unknown> | null;
-    citations: Array<{ id: string; citation_text: string; source_url?: string | null; reference_code?: string | null; confidence?: string }>;
+    media: HistoricalMediaRow | null;
+    citations: Array<{
+      id: string;
+      citation_text: string;
+      source_title?: string | null;
+      source_url?: string | null;
+      reference_code?: string | null;
+      confidence?: string;
+      accessed_at?: string | null;
+    }>;
     collection: HistoricalCollection | null;
+    repository: ArchiveRepository | null;
+    accessedAt?: string | null;
   } | null>(null);
+  const [comparePersonId, setComparePersonId] = useState('');
+  const [comparingRecord, setComparingRecord] = useState(false);
+  const [comparisonResult, setComparisonResult] = useState<RecordComparisonResult | null>(null);
 
   // Tree Matching state
   const [matching, setMatching] = useState(false);
@@ -237,11 +274,24 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     }
   }, [loadAdminOverview, status?.isAdmin, subTab]);
 
-  const runSearch = async (e?: React.FormEvent, overrideModule?: 'all' | HistoricalModuleType) => {
+  const PAGE_SIZE = 24;
+
+  const runSearch = async (
+    e?: React.FormEvent,
+    opts?: {
+      overrideModule?: 'all' | HistoricalModuleType;
+      page?: number;
+      overrideSort?: 'newest' | 'oldest_event' | 'newest_event' | 'name_asc' | 'name_desc';
+      overrideMediaOnly?: boolean;
+    }
+  ) => {
     if (e) e.preventDefault();
     if (!status?.configured || !status.schemaReady) return;
-    const mod = overrideModule ?? moduleFilter;
-    if (overrideModule) setModuleFilter(overrideModule);
+    const mod = opts?.overrideModule ?? moduleFilter;
+    const nextPage = opts?.page ?? 1;
+    const nextSort = opts?.overrideSort ?? sortBy;
+    const nextMediaOnly = opts?.overrideMediaOnly ?? hasMediaOnly;
+    if (opts?.overrideModule) setModuleFilter(opts.overrideModule);
 
     setSearching(true);
     setBannerError(null);
@@ -254,20 +304,38 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       if (maidenName.trim()) params.set('maidenName', maidenName.trim());
       if (birthYear.trim()) params.set('birthYear', birthYear.trim());
       if (deathYear.trim()) params.set('deathYear', deathYear.trim());
-      if (location.trim()) params.set('location', location.trim());
-      if (country.trim()) params.set('country', country.trim());
-      if (stateProvince.trim()) params.set('state', stateProvince.trim());
+      if (yearFrom.trim()) params.set('yearFrom', yearFrom.trim());
+      if (yearTo.trim()) params.set('yearTo', yearTo.trim());
+      params.set('yearTolerance', yearTolerance);
+      if (birthPlace.trim()) params.set('birthPlace', birthPlace.trim());
+      if (residence.trim()) params.set('residence', residence.trim());
+      if (city.trim()) params.set('city', city.trim());
       if (county.trim()) params.set('county', county.trim());
+      if (stateProvince.trim()) params.set('state', stateProvince.trim());
+      if (country.trim()) params.set('country', country.trim());
+      if (parentName.trim()) params.set('parentName', parentName.trim());
+      if (spouseName.trim()) params.set('spouseName', spouseName.trim());
+      if (childName.trim()) params.set('childName', childName.trim());
+      if (eventKeyword.trim()) params.set('eventKeyword', eventKeyword.trim());
       if (mod !== 'all') params.set('moduleType', mod);
       if (categoryFilter !== 'all') params.set('collectionCategory', categoryFilter);
+      if (sourceFilter !== 'all') params.set('sourceProviderKey', sourceFilter);
+      if (nextMediaOnly) params.set('hasMediaOnly', 'true');
+      params.set('sortBy', nextSort);
       params.set('includeVariants', String(includeVariants));
-      params.set('limit', '40');
+      params.set('limit', String(PAGE_SIZE));
+      params.set('offset', String((nextPage - 1) * PAGE_SIZE));
 
-      const res = await apiFetchJson<{ records: HistoricalDbRecord[]; total: number }>(
-        `/api/historical-db/search?${params.toString()}`
-      );
+      const res = await apiFetchJson<{
+        records: HistoricalDbRecord[];
+        total: number;
+        page?: number;
+        totalPages?: number;
+      }>(`/api/historical-db/search?${params.toString()}`);
       setSearchResults(res.records || []);
       setSearchTotal(res.total || 0);
+      setSearchPage(res.page || nextPage);
+      setSearchTotalPages(res.totalPages || Math.max(1, Math.ceil((res.total || 0) / PAGE_SIZE)));
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Search failed.');
     } finally {
@@ -275,15 +343,118 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     }
   };
 
+  const resetSearchForm = () => {
+    setFirstName('');
+    setMiddleName('');
+    setSurname('');
+    setMaidenName('');
+    setBirthYear('');
+    setDeathYear('');
+    setYearFrom('');
+    setYearTo('');
+    setYearTolerance('2');
+    setBirthPlace('');
+    setResidence('');
+    setCity('');
+    setCounty('');
+    setStateProvince('');
+    setCountry('');
+    setParentName('');
+    setSpouseName('');
+    setChildName('');
+    setEventKeyword('');
+    setModuleFilter('all');
+    setCategoryFilter('all');
+    setSourceFilter('all');
+    setSortBy('newest');
+    setHasMediaOnly(false);
+    setIncludeVariants(true);
+    setSearchResults([]);
+    setSearchTotal(0);
+    setSearchPage(1);
+    setSearchTotalPages(1);
+    setHasSearched(false);
+  };
+
+  const buildPayloadForPerson = (p: Person) => {
+    const byId = new Map(people.map((item) => [item.id, item]));
+    const relatedNames: string[] = [];
+    for (const pid of p.parentIds || []) {
+      const rel = byId.get(pid);
+      if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
+    }
+    for (const sid of p.spouseIds || []) {
+      const rel = byId.get(sid);
+      if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
+    }
+    const eventHints: string[] = [p.occupation, p.birthPlace, p.deathPlace]
+      .map((x) => (x || '').trim())
+      .filter((x) => x.length >= 3);
+
+    return {
+      id: p.id,
+      firstName: p.firstName,
+      lastName: p.lastName,
+      maidenName: p.maidenName,
+      birthDate: p.birthDate,
+      deathDate: p.deathDate,
+      birthPlace: p.birthPlace,
+      deathPlace: p.deathPlace,
+      relatedNames: Array.from(new Set(relatedNames)).filter(Boolean),
+      eventHints: Array.from(new Set(eventHints)),
+    };
+  };
+
+  const compareRecordWithSelectedPerson = async (recordId: string, personId: string) => {
+    const person = people.find((p) => p.id === personId);
+    if (!person) return;
+    setComparingRecord(true);
+    setComparisonResult(null);
+    setBannerError(null);
+    try {
+      const res = await apiFetchJson<RecordComparisonResult>(`/api/historical-db/records/${recordId}/compare`, {
+        method: 'POST',
+        body: JSON.stringify({ profile: buildPayloadForPerson(person) }),
+      });
+      setComparisonResult(res);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to compare record with selected profile.');
+    } finally {
+      setComparingRecord(false);
+    }
+  };
+
   const openRecordDetail = async (rec: HistoricalDbRecord) => {
     setDetailLoading(true);
-    setDetailData({ record: rec, details: null, citations: [], collection: null });
+    setComparisonResult(null);
+    const defaultTarget = mergeTargetById[rec.id] || (people[0]?.id ?? '');
+    setComparePersonId(defaultTarget);
+    setDetailData({
+      record: rec,
+      details: null,
+      media: null,
+      citations: [],
+      collection: null,
+      repository: null,
+      accessedAt: rec.accessed_at || rec.created_at || null,
+    });
     try {
       const data = await apiFetchJson<{
         record: HistoricalDbRecord;
         details: Record<string, unknown> | null;
-        citations: Array<{ id: string; citation_text: string; source_url?: string | null; reference_code?: string | null; confidence?: string }>;
+        media: HistoricalMediaRow | null;
+        citations: Array<{
+          id: string;
+          citation_text: string;
+          source_title?: string | null;
+          source_url?: string | null;
+          reference_code?: string | null;
+          confidence?: string;
+          accessed_at?: string | null;
+        }>;
         collection: HistoricalCollection | null;
+        repository: ArchiveRepository | null;
+        accessedAt?: string | null;
       }>(`/api/historical-db/records/${rec.id}`);
       setDetailData(data);
     } catch (err) {
@@ -685,16 +856,13 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
               <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
               <strong>Settings &gt; Secrets</strong> (never in browser code). Then run migrations{' '}
-              <code className="font-mono">001_historical_records_schema.sql</code>,{' '}
-              <code className="font-mono">002_collection_importer_workflow.sql</code>, and{' '}
-              <code className="font-mono">003_source_connector_system.sql</code> in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
+              <code className="font-mono">001</code>–<code className="font-mono">004_worldwide_search_engine.sql</code>{' '}
+              in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
             </p>
           ) : (
             <p className="text-xs leading-relaxed">
-              Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute{' '}
-              <code className="font-mono font-semibold">001_historical_records_schema.sql</code>,{' '}
-              <code className="font-mono font-semibold">002_collection_importer_workflow.sql</code>, and{' '}
-              <code className="font-mono font-semibold">003_source_connector_system.sql</code>, then click <strong>Refresh</strong> above.
+              Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute migrations{' '}
+              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">004_worldwide_search_engine.sql</code>, then click <strong>Refresh</strong> above.
             </p>
           )}
         </div>
@@ -714,6 +882,33 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       {/* TAB 1: SEARCH & 12 MODULES */}
       {subTab === 'search' && (
         <div className="space-y-5">
+          {/* Connected Sources Transparency Strip */}
+          {status?.configured && status.schemaReady && (
+            <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-zinc-50/70 dark:bg-zinc-900/40 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-zinc-700 dark:text-zinc-300">
+                <span className="font-medium">Connected Sources:</span>
+                {(status.connectedSources || []).length === 0 ? (
+                  <span className="text-zinc-500">None connected yet</span>
+                ) : (
+                  (status.connectedSources || []).map((src) => (
+                    <span
+                      key={src.providerKey}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#121821] text-[11px]"
+                    >
+                      {src.displayName}
+                      <span className="font-mono text-emerald-800 dark:text-emerald-400">
+                        ({src.recordsImported})
+                      </span>
+                    </span>
+                  ))
+                )}
+              </div>
+              <span className="font-mono text-[11px] text-zinc-500">
+                Indexed Total: {status.totalRecords.toLocaleString()}
+              </span>
+            </div>
+          )}
+
           {/* 12 Database Modules Directory */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
             {(status?.modules || []).map((mod) => {
@@ -722,7 +917,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 <button
                   key={mod.id}
                   type="button"
-                  onClick={() => void runSearch(undefined, selected ? 'all' : mod.id)}
+                  onClick={() => void runSearch(undefined, { overrideModule: selected ? 'all' : mod.id, page: 1 })}
                   className={`text-left p-3 rounded-xl border transition-colors cursor-pointer ${
                     selected
                       ? 'border-emerald-700 bg-emerald-50/60 dark:border-emerald-500 dark:bg-emerald-950/30'
@@ -747,104 +942,239 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
 
           {/* Worldwide Search Form */}
           <form
-            onSubmit={(e) => void runSearch(e)}
-            className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-3"
+            onSubmit={(e) => void runSearch(e, { page: 1 })}
+            className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-4"
           >
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              <input
-                type="text"
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                placeholder="First name"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={middleName}
-                onChange={(e) => setMiddleName(e.target.value)}
-                placeholder="Middle name"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={surname}
-                onChange={(e) => setSurname(e.target.value)}
-                placeholder="Surname"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={maidenName}
-                onChange={(e) => setMaidenName(e.target.value)}
-                placeholder="Maiden name"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                inputMode="numeric"
-                value={birthYear}
-                onChange={(e) => setBirthYear(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
-                placeholder="Birth year"
-                className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                inputMode="numeric"
-                value={deathYear}
-                onChange={(e) => setDeathYear(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
-                placeholder="Death year"
-                className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="Location (city/parish)"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <select
-                value={moduleFilter}
-                onChange={(e) => setModuleFilter(e.target.value as 'all' | HistoricalModuleType)}
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              >
-                <option value="all">All 12 modules</option>
-                {MODULE_OPTIONS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={country}
-                onChange={(e) => setCountry(e.target.value)}
-                placeholder="Country"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={stateProvince}
-                onChange={(e) => setStateProvince(e.target.value)}
-                placeholder="State / Province"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <input
-                type="text"
-                value={county}
-                onChange={(e) => setCounty(e.target.value)}
-                placeholder="County / District"
-                className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              />
-              <button
-                type="submit"
-                disabled={searching || !status?.configured || !status?.schemaReady}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
-              >
-                {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                Search Database
-              </button>
+            {/* Row 1: Person Names */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Person & Name Variations
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input
+                  type="text"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  placeholder="First name"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={middleName}
+                  onChange={(e) => setMiddleName(e.target.value)}
+                  placeholder="Middle name"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={surname}
+                  onChange={(e) => setSurname(e.target.value)}
+                  placeholder="Last name / surname"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={maidenName}
+                  onChange={(e) => setMaidenName(e.target.value)}
+                  placeholder="Maiden name"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-3">
+
+            {/* Row 2: Dates & Date Range */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Birth, Death & Historical Date Ranges
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={birthYear}
+                  onChange={(e) => setBirthYear(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                  placeholder="Birth year"
+                  className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={deathYear}
+                  onChange={(e) => setDeathYear(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                  placeholder="Death year"
+                  className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={yearFrom}
+                  onChange={(e) => setYearFrom(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                  placeholder="Event from year"
+                  className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={yearTo}
+                  onChange={(e) => setYearTo(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+                  placeholder="Event to year"
+                  className="px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <select
+                  value={yearTolerance}
+                  onChange={(e) => setYearTolerance(e.target.value)}
+                  className="col-span-2 sm:col-span-1 px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="0">Exact year (±0)</option>
+                  <option value="2">Approx. ±2 years</option>
+                  <option value="5">Approx. ±5 years</option>
+                  <option value="10">Approx. ±10 years</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Row 3: Worldwide Locations */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Birthplace, Residence & Geographic Jurisdiction
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={birthPlace}
+                  onChange={(e) => setBirthPlace(e.target.value)}
+                  placeholder="Birthplace"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={residence}
+                  onChange={(e) => setResidence(e.target.value)}
+                  placeholder="Residence / event location"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="City / town / parish"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={county}
+                  onChange={(e) => setCounty(e.target.value)}
+                  placeholder="County / district"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={stateProvince}
+                  onChange={(e) => setStateProvince(e.target.value)}
+                  placeholder="State / province"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={country}
+                  onChange={(e) => setCountry(e.target.value)}
+                  placeholder="Country"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+              </div>
+            </div>
+
+            {/* Row 4: Family Relationships, Events & Record Filters */}
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                Family Relationships, Historical Event & Source Filters
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input
+                  type="text"
+                  value={parentName}
+                  onChange={(e) => setParentName(e.target.value)}
+                  placeholder="Parents (father or mother)"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={spouseName}
+                  onChange={(e) => setSpouseName(e.target.value)}
+                  placeholder="Spouse name"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={childName}
+                  onChange={(e) => setChildName(e.target.value)}
+                  placeholder="Child name"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <input
+                  type="text"
+                  value={eventKeyword}
+                  onChange={(e) => setEventKeyword(e.target.value)}
+                  placeholder="Event / regiment / ship / ref #"
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <select
+                  value={moduleFilter}
+                  onChange={(e) => setModuleFilter(e.target.value as 'all' | HistoricalModuleType)}
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="all">All 12 record modules</option>
+                  {MODULE_OPTIONS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value as 'all' | CollectionCategory)}
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="all">All collection categories</option>
+                  {COLLECTION_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="all">All connected sources</option>
+                  {(status?.connectedSources || []).map((src) => (
+                    <option key={src.providerKey} value={src.providerKey}>
+                      {src.displayName} ({src.recordsImported})
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={searching || !status?.configured || !status?.schemaReady}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
+                  >
+                    {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                    Search Database
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetSearchForm}
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-zinc-100 dark:border-zinc-800">
               <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
                 <input
                   type="checkbox"
@@ -854,121 +1184,240 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 />
                 Include spelling variations & historical name variants (Soundex + nicknames like William/Wm/Bill, Elizabeth/Eliza/Betsy)
               </label>
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value as 'all' | CollectionCategory)}
-                className="px-3 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-              >
-                <option value="all">All collection categories</option>
-                {COLLECTION_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hasMediaOnly}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setHasMediaOnly(checked);
+                    if (hasSearched) {
+                      void runSearch(undefined, { page: 1, overrideMediaOnly: checked });
+                    }
+                  }}
+                  className="rounded border-zinc-300 text-emerald-800 focus:ring-emerald-700"
+                />
+                With attached photo/document only
+              </label>
             </div>
           </form>
 
-          {hasSearched && (
-            <div className="space-y-3">
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Showing {searchResults.length} of {searchTotal} record{searchTotal === 1 ? '' : 's'}.
+          {/* Honest Empty State before any search if database currently has 0 records */}
+          {!hasSearched && status?.configured && status.schemaReady && status.totalRecords === 0 && (
+            <div className="border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 text-center space-y-2 text-sm text-zinc-600 dark:text-zinc-400">
+              <p className="font-medium text-zinc-900 dark:text-zinc-100">
+                Your Historical Genealogy Records Database currently contains 0 imported records.
               </p>
+              <p className="text-xs max-w-xl mx-auto">
+                No placeholder people are generated. Import GEDCOM, CSV, or JSON collections or run a public source connector sync in the Admin Dashboard to begin searching real records.
+              </p>
+            </div>
+          )}
+
+          {hasSearched && (
+            <div className="space-y-3.5">
+              {/* Results Header & Sort Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Showing <span className="font-mono font-medium">{searchResults.length}</span> of{' '}
+                  <span className="font-mono font-medium">{searchTotal.toLocaleString()}</span> record
+                  {searchTotal === 1 ? '' : 's'} (Page {searchPage} of {searchTotalPages}).
+                </p>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-zinc-500">Sort by:</label>
+                  <select
+                    value={sortBy}
+                    onChange={(e) => {
+                      const next = e.target.value as 'newest' | 'oldest_event' | 'newest_event' | 'name_asc' | 'name_desc';
+                      setSortBy(next);
+                      void runSearch(undefined, { page: 1, overrideSort: next });
+                    }}
+                    className="px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#121821] text-zinc-900 dark:text-zinc-100"
+                  >
+                    <option value="newest">Most Recently Indexed</option>
+                    <option value="oldest_event">Event Year (Oldest First)</option>
+                    <option value="newest_event">Event Year (Newest First)</option>
+                    <option value="name_asc">Name (A–Z)</option>
+                    <option value="name_desc">Name (Z–A)</option>
+                  </select>
+                </div>
+              </div>
+
               {searchResults.length === 0 ? (
                 <div className="border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
-                  No matching historical records found in Supabase PostgreSQL. Import collections via the Import or Admin tab to populate records.
+                  No matching historical records were found in the connected PostgreSQL database for those criteria. Try widening the date range, enabling spelling variations, or importing collections via the Import or Admin tab.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-                  {searchResults.map((rec) => {
-                    const isCited = citedIds.has(rec.id);
-                    return (
-                      <div
-                        key={rec.id}
-                        className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-4 flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                            <span className="font-medium text-emerald-800 dark:text-emerald-400">
-                              {rec.collection_category
-                                ? `${collectionCategoryLabel(rec.collection_category)} · ${moduleLabel(rec.module_type)}`
-                                : moduleLabel(rec.module_type)}
-                            </span>
-                            {rec.is_living && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
-                                <Lock className="w-3 h-3" />
-                                Living (Protected)
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void openRecordDetail(rec)}
-                            className="text-left text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100 hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer"
-                          >
-                            {rec.full_name}
-                          </button>
-                          <p className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
-                            {[
-                              rec.birth_year ? `b. ${rec.birth_year}` : '',
-                              rec.death_year ? `d. ${rec.death_year}` : '',
-                              rec.event_year ? `evt. ${rec.event_year}` : '',
-                              rec.event_location || rec.birth_place || rec.death_place || rec.country || '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                          {rec.source_title && (
-                            <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                              Source: {rec.source_title}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center gap-2">
-                          {rec.source_url && isSafeHttpUrl(rec.source_url) && (
-                            <a
-                              href={rec.source_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs text-emerald-800 dark:text-emerald-400 hover:underline mr-auto"
-                            >
-                              Original Source
-                              <ExternalLink className="w-3 h-3" />
-                            </a>
-                          )}
-                          {canEdit && treeId && !rec.is_living && (
-                            <>
-                              <select
-                                value={mergeTargetById[rec.id] || ''}
-                                onChange={(e) =>
-                                  setMergeTargetById((p) => ({ ...p, [rec.id]: e.target.value }))
-                                }
-                                className="max-w-[160px] px-2 py-1 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200"
-                              >
-                                <option value="">New person + cite</option>
-                                {people.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    Cite: {p.firstName} {p.lastName}
-                                  </option>
-                                ))}
-                              </select>
+                <>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+                    {searchResults.map((rec) => {
+                      const isCited = citedIds.has(rec.id);
+                      const hasSafeMedia = Boolean(rec.media_url && isSafeHttpUrl(rec.media_url));
+                      const dateParts = [
+                        rec.birth_date || (rec.birth_year ? `b. ${rec.birth_year}` : ''),
+                        rec.death_date || (rec.death_year ? `d. ${rec.death_year}` : ''),
+                        rec.event_date || (rec.event_year ? `evt. ${rec.event_year}` : ''),
+                      ].filter(Boolean);
+                      const placeSummary =
+                        rec.event_location ||
+                        [rec.city, rec.county, rec.state_province, rec.country].filter(Boolean).join(', ') ||
+                        rec.birth_place ||
+                        rec.death_place ||
+                        '';
+                      return (
+                        <div
+                          key={rec.id}
+                          className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3">
+                            {hasSafeMedia && (
                               <button
                                 type="button"
-                                disabled={isCited || citingId === rec.id}
-                                onClick={() => void handleCiteToTree(rec)}
-                                className="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-60 cursor-pointer"
+                                onClick={() => void openRecordDetail(rec)}
+                                className="w-16 h-16 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 overflow-hidden shrink-0 cursor-pointer flex items-center justify-center"
+                                title="Open attached archival image or document"
                               >
-                                {isCited ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                                {isCited ? 'Cited' : 'Cite'}
+                                <img
+                                  src={rec.media_url!}
+                                  alt={rec.media_caption || rec.full_name}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                  onError={(ev) => {
+                                    ev.currentTarget.style.display = 'none';
+                                  }}
+                                />
                               </button>
-                            </>
-                          )}
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                                <span className="font-medium text-emerald-800 dark:text-emerald-400">
+                                  {rec.collection_category
+                                    ? `${collectionCategoryLabel(rec.collection_category)} · ${moduleLabel(rec.module_type)}`
+                                    : moduleLabel(rec.module_type)}
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {hasSafeMedia && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-300">
+                                      <ImageIcon className="w-3 h-3" />
+                                      {rec.media_type || 'Media'}
+                                    </span>
+                                  )}
+                                  {rec.is_living && (
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                      <Lock className="w-3 h-3" />
+                                      Living (Protected)
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => void openRecordDetail(rec)}
+                                className="text-left text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100 hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer block"
+                              >
+                                {rec.full_name}
+                              </button>
+
+                              <p className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                                {[...dateParts, placeSummary].filter(Boolean).join(' · ') || 'No date or location indexed'}
+                              </p>
+
+                              {(rec.source_title || rec.collection_title || rec.repository_name) && (
+                                <p className="text-xs text-zinc-600 dark:text-zinc-400 truncate">
+                                  Source: {rec.source_title || rec.collection_title}
+                                  {rec.repository_name ? ` (${rec.repository_name})` : ''}
+                                </p>
+                              )}
+
+                              {(rec.primary_citation || rec.reference_code) && (
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 line-clamp-2">
+                                  Citation: {rec.primary_citation || `Ref ${rec.reference_code}`}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void openRecordDetail(rec)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Full Record
+                            </button>
+                            {rec.source_url && isSafeHttpUrl(rec.source_url) && (
+                              <a
+                                href={rec.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-xs text-emerald-800 dark:text-emerald-400 hover:underline mr-auto"
+                              >
+                                Source URL
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                            {canEdit && treeId && !rec.is_living && (
+                              <div className="flex items-center gap-1.5 ml-auto">
+                                <select
+                                  value={mergeTargetById[rec.id] || ''}
+                                  onChange={(e) =>
+                                    setMergeTargetById((p) => ({ ...p, [rec.id]: e.target.value }))
+                                  }
+                                  className="max-w-[155px] px-2 py-1 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200"
+                                >
+                                  <option value="">New person + cite</option>
+                                  {people.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      Attach: {p.firstName} {p.lastName}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={isCited || citingId === rec.id}
+                                  onClick={() => void handleCiteToTree(rec)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-60 cursor-pointer"
+                                >
+                                  {isCited ? <Check className="w-3.5 h-3.5" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
+                                  {isCited ? 'Saved' : 'Save'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Pagination Bar */}
+                  {searchTotalPages > 1 && (
+                    <div className="flex items-center justify-between pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                      <button
+                        type="button"
+                        disabled={searching || searchPage <= 1}
+                        onClick={() => void runSearch(undefined, { page: searchPage - 1 })}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        Previous
+                      </button>
+                      <span className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
+                        Page {searchPage} of {searchTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={searching || searchPage >= searchTotalPages}
+                        onClick={() => void runSearch(undefined, { page: searchPage + 1 })}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                      >
+                        Next
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -1245,18 +1694,24 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       )}
 
-      {/* Record Detail Modal */}
+      {/* Enriched Record Detail Modal with Media Viewer, Citations, Access Date, Person Comparison & Save to Tree */}
       {detailData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] shadow-2xl p-6 space-y-4 my-auto max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-3xl rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] shadow-2xl p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4 border-b border-zinc-100 dark:border-zinc-800 pb-3">
-              <div>
+              <div className="space-y-1">
                 <p className="text-xs text-emerald-800 dark:text-emerald-400 font-medium">
-                  {moduleLabel(detailData.record.module_type)}
+                  {detailData.record.collection_category
+                    ? `${collectionCategoryLabel(detailData.record.collection_category)} · ${moduleLabel(detailData.record.module_type)}`
+                    : moduleLabel(detailData.record.module_type)}
                 </p>
                 <h3 className="text-xl font-serif font-medium text-zinc-900 dark:text-zinc-100">
                   {detailData.record.full_name}
                 </h3>
+                <p className="text-xs text-zinc-500">
+                  {detailData.collection?.title || detailData.record.source_title || 'Historical Record'}
+                  {detailData.repository?.name ? ` · ${detailData.repository.name}` : ''}
+                </p>
               </div>
               <button
                 type="button"
@@ -1275,46 +1730,298 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               </div>
             ) : (
               <div className="space-y-4 text-xs">
-                {detailData.record.transcript && (
-                  <p className="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line">
-                    {detailData.record.transcript}
-                  </p>
-                )}
+                {/* Core Biographical / Archival Fields */}
+                <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="text-zinc-500">Birth:</span>{' '}
+                    <span className="text-zinc-900 dark:text-zinc-100 font-mono">
+                      {detailData.record.birth_date || detailData.record.birth_year || '—'}
+                    </span>
+                    {detailData.record.birth_place && (
+                      <span className="text-zinc-700 dark:text-zinc-300"> ({detailData.record.birth_place})</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-zinc-500">Death:</span>{' '}
+                    <span className="text-zinc-900 dark:text-zinc-100 font-mono">
+                      {detailData.record.death_date || detailData.record.death_year || '—'}
+                    </span>
+                    {detailData.record.death_place && (
+                      <span className="text-zinc-700 dark:text-zinc-300"> ({detailData.record.death_place})</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-zinc-500">Event Date & Location:</span>{' '}
+                    <span className="text-zinc-900 dark:text-zinc-100">
+                      {[
+                        detailData.record.event_date || detailData.record.event_year,
+                        detailData.record.event_location ||
+                          [detailData.record.city, detailData.record.county, detailData.record.state_province, detailData.record.country]
+                            .filter(Boolean)
+                            .join(', '),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500">Date Accessed / Imported:</span>{' '}
+                    <span className="text-zinc-900 dark:text-zinc-100 font-mono">
+                      {detailData.accessedAt
+                        ? new Date(detailData.accessedAt).toLocaleDateString()
+                        : detailData.record.created_at
+                          ? new Date(detailData.record.created_at).toLocaleDateString()
+                          : '—'}
+                    </span>
+                  </div>
+                  {detailData.record.maiden_name && (
+                    <div>
+                      <span className="text-zinc-500">Maiden Name:</span>{' '}
+                      <span className="text-zinc-900 dark:text-zinc-100">{detailData.record.maiden_name}</span>
+                    </div>
+                  )}
+                  {detailData.record.reference_code && (
+                    <div>
+                      <span className="text-zinc-500">Archive Reference ID:</span>{' '}
+                      <span className="text-zinc-900 dark:text-zinc-100 font-mono">{detailData.record.reference_code}</span>
+                    </div>
+                  )}
+                  {(detailData.record.related_names?.length ?? 0) > 0 && (
+                    <div className="sm:col-span-2">
+                      <span className="text-zinc-500">Related Family / Household Members:</span>{' '}
+                      <span className="text-zinc-900 dark:text-zinc-100">
+                        {detailData.record.related_names!.join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
 
-                {detailData.details && Object.keys(detailData.details).length > 0 && (
-                  <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {Object.entries(detailData.details)
-                      .filter(([k, v]) => k !== 'record_id' && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
-                      .map(([k, v]) => (
-                        <div key={k}>
-                          <span className="text-zinc-500 capitalize">{k.replace(/_/g, ' ')}:</span>{' '}
-                          <span className="text-zinc-900 dark:text-zinc-100">
-                            {Array.isArray(v) ? v.join(', ') : String(v)}
-                          </span>
-                        </div>
-                      ))}
+                {/* Attached Legal Document or Historical Photograph */}
+                {detailData.media?.file_url && isSafeHttpUrl(detailData.media.file_url) && (
+                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-2 bg-zinc-50/40 dark:bg-zinc-900/30">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                        Attached Archival {detailData.media.media_type || 'Document'}
+                      </span>
+                      <a
+                        href={detailData.media.file_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline"
+                      >
+                        Open Full Image
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                    <img
+                      src={detailData.media.file_url}
+                      alt={detailData.media.caption || detailData.record.full_name}
+                      className="max-h-72 rounded-lg border border-zinc-200 dark:border-zinc-700 object-contain mx-auto bg-white dark:bg-zinc-950"
+                    />
+                    {(detailData.media.caption || detailData.media.rights_statement) && (
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {detailData.media.caption}
+                        {detailData.media.rights_statement ? ` · Rights: ${detailData.media.rights_statement}` : ''}
+                      </p>
+                    )}
                   </div>
                 )}
 
-                {detailData.citations.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h4 className="font-medium text-zinc-900 dark:text-zinc-100">Source Citations</h4>
-                    {detailData.citations.map((c) => (
-                      <div key={c.id} className="p-2.5 rounded border border-zinc-200 dark:border-zinc-800">
-                        <p>{c.citation_text}</p>
+                {detailData.record.transcript && (
+                  <div className="space-y-1">
+                    <h4 className="font-medium text-zinc-900 dark:text-zinc-100">Transcript & Notes</h4>
+                    <p className="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed whitespace-pre-line">
+                      {detailData.record.transcript}
+                    </p>
+                  </div>
+                )}
+
+                {detailData.details && Object.keys(detailData.details).length > 0 && (
+                  <div className="space-y-1">
+                    <h4 className="font-medium text-zinc-900 dark:text-zinc-100">Module Record Fields</h4>
+                    <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {Object.entries(detailData.details)
+                        .filter(([k, v]) => k !== 'record_id' && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0))
+                        .map(([k, v]) => (
+                          <div key={k}>
+                            <span className="text-zinc-500 capitalize">{k.replace(/_/g, ' ')}:</span>{' '}
+                            <span className="text-zinc-900 dark:text-zinc-100">
+                              {Array.isArray(v) ? v.join(', ') : String(v)}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Original Archive, Source URL & Citations */}
+                <div className="space-y-1.5">
+                  <h4 className="font-medium text-zinc-900 dark:text-zinc-100">Source & Citation Details</h4>
+                  {detailData.record.source_url && isSafeHttpUrl(detailData.record.source_url) && (
+                    <div className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                      <span className="text-zinc-600 dark:text-zinc-400 truncate">
+                        Original Source URL: {detailData.record.source_url}
+                      </span>
+                      <a
+                        href={detailData.record.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline shrink-0"
+                      >
+                        Open
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
+                  {detailData.record.license_note && (
+                    <p className="text-[11px] text-zinc-500">License / Terms: {detailData.record.license_note}</p>
+                  )}
+                  {detailData.citations.map((c) => (
+                    <div key={c.id} className="p-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 space-y-1">
+                      <p className="text-zinc-800 dark:text-zinc-200">{c.citation_text}</p>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+                        {c.confidence && <span>Confidence: {c.confidence}</span>}
+                        {c.accessed_at && <span>Accessed: {c.accessed_at}</span>}
                         {c.source_url && isSafeHttpUrl(c.source_url) && (
                           <a
                             href={c.source_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline mt-1"
+                            className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline"
                           >
-                            {c.source_url}
+                            Source link
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         )}
                       </div>
-                    ))}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Compare Record with Existing Family Tree Person (Never Auto-Merges) */}
+                {people.length > 0 && !detailData.record.is_living && (
+                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3 bg-zinc-50/50 dark:bg-zinc-900/30">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
+                        <Scale className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
+                        Compare with Family Tree Person
+                      </div>
+                      <span className="text-[11px] text-zinc-500">Uncertain matches are never auto-merged</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={comparePersonId}
+                        onChange={(e) => {
+                          setComparePersonId(e.target.value);
+                          setComparisonResult(null);
+                        }}
+                        className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                      >
+                        <option value="">Select person in your family tree...</option>
+                        {people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.firstName} {p.lastName}
+                            {p.birthDate ? ` (b. ${p.birthDate})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!comparePersonId || comparingRecord}
+                        onClick={() => void compareRecordWithSelectedPerson(detailData.record.id, comparePersonId)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-800 text-emerald-900 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 disabled:opacity-50 cursor-pointer"
+                      >
+                        {comparingRecord ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                        Check Match Score
+                      </button>
+                    </div>
+
+                    {comparisonResult && (
+                      <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-[#121821] p-3 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                            Match Confidence Score
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 text-[11px] font-medium rounded-md uppercase ${
+                              confidenceClasses[comparisonResult.confidenceLevel]
+                            }`}
+                          >
+                            {comparisonResult.confidenceLevel} · {comparisonResult.score}%
+                          </span>
+                        </div>
+                        {comparisonResult.evidence.length > 0 ? (
+                          <div>
+                            <p className="text-[11px] font-medium text-emerald-800 dark:text-emerald-400">
+                              Matching Evidence:
+                            </p>
+                            <ul className="list-disc list-inside text-zinc-600 dark:text-zinc-300 space-y-0.5 mt-0.5">
+                              {comparisonResult.evidence.map((ev) => (
+                                <li key={ev}>{ev}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-zinc-500">No strong matching fields identified.</p>
+                        )}
+                        {comparisonResult.differences.length > 0 && (
+                          <div>
+                            <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                              Differences to Review Carefully:
+                            </p>
+                            <ul className="list-disc list-inside text-amber-800 dark:text-amber-300 space-y-0.5 mt-0.5">
+                              {comparisonResult.differences.map((df) => (
+                                <li key={df}>{df}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Manual Save to Family Tree Action Bar */}
+                {canEdit && treeId && !detailData.record.is_living && (
+                  <div className="pt-3 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-zinc-500">
+                      Attach this archival record as a source citation on your Firestore family tree:
+                    </span>
+                    <div className="flex items-center gap-2 ml-auto">
+                      <select
+                        value={comparePersonId || mergeTargetById[detailData.record.id] || ''}
+                        onChange={(e) => {
+                          setComparePersonId(e.target.value);
+                          setMergeTargetById((p) => ({ ...p, [detailData.record.id]: e.target.value }));
+                        }}
+                        className="max-w-[200px] px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200"
+                      >
+                        <option value="">Create New Person + Citation</option>
+                        {people.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Attach to: {p.firstName} {p.lastName}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={citedIds.has(detailData.record.id) || citingId === detailData.record.id}
+                        onClick={() =>
+                          void handleCiteToTree(
+                            detailData.record,
+                            comparePersonId || mergeTargetById[detailData.record.id] || undefined
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-60 cursor-pointer"
+                      >
+                        {citedIds.has(detailData.record.id) ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        )}
+                        {citedIds.has(detailData.record.id) ? 'Saved to Family Tree' : 'Save Record to Family Tree'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

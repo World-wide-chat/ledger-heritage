@@ -252,6 +252,11 @@ export interface RecordCandidateRow {
   country?: string | null;
   state_province?: string | null;
   county?: string | null;
+  city?: string | null;
+  collection_id?: string | null;
+  repository_id?: string | null;
+  created_at?: string | null;
+  family_summary?: string | null;
   related_names?: string[] | null;
   source_title?: string | null;
   source_url?: string | null;
@@ -370,6 +375,7 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
     record.birth_place,
     record.death_place,
     record.event_location,
+    record.city,
     record.county,
     record.state_province,
     record.country,
@@ -440,6 +446,98 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
     clamped >= 72 ? 'high' : clamped >= 45 ? 'moderate' : 'low';
 
   return { score: clamped, confidenceLevel, evidence };
+}
+
+export interface ProfileComparisonResult extends MatchScoreResult {
+  differences: string[];
+  autoMerged: false;
+}
+
+export function compareRecordWithProfile(
+  profile: ProfileQueryInput,
+  record: RecordCandidateRow,
+  details?: Record<string, unknown> | null
+): ProfileComparisonResult {
+  // Enrich related_names & event context from linked module details if available
+  const extraRelated: string[] = [...(record.related_names || [])];
+  if (record.family_summary) extraRelated.push(record.family_summary);
+  if (details) {
+    for (const key of [
+      'father_name',
+      'mother_name',
+      'mother_maiden_name',
+      'spouse_name',
+      'head_of_household',
+      'grantor_or_testator',
+      'grantee_or_heirs',
+      'sponsors_or_godparents',
+    ]) {
+      const val = details[key];
+      if (typeof val === 'string' && val.trim()) extraRelated.push(val.trim());
+    }
+    if (Array.isArray(details.spouse_names)) {
+      for (const s of details.spouse_names) {
+        if (typeof s === 'string' && s.trim()) extraRelated.push(s.trim());
+      }
+    }
+  }
+
+  const enrichedRecord: RecordCandidateRow = {
+    ...record,
+    related_names: Array.from(new Set(extraRelated)).slice(0, 25),
+  };
+
+  const base = scoreRecordMatch(profile, enrichedRecord);
+  const differences: string[] = [];
+
+  const pf = normalizeText(profile.firstName);
+  const ps = normalizeText(profile.lastName);
+  const pmn = normalizeText(profile.maidenName);
+  const rf = normalizeText(record.first_name || record.full_name.split(' ')[0]);
+  const rs = normalizeText(record.surname || record.full_name.split(' ').slice(-1)[0]);
+  const rmn = normalizeText(record.maiden_name);
+
+  if (pf && rf && pf !== rf && !expandNameVariants(pf).includes(rf) && soundex(pf) !== soundex(rf)) {
+    differences.push(`Given name differs: tree "${profile.firstName}" vs. record "${record.first_name || rf}"`);
+  }
+
+  const pSurnames = [ps, pmn].filter(Boolean);
+  const rSurnames = [rs, rmn].filter(Boolean);
+  if (pSurnames.length > 0 && rSurnames.length > 0) {
+    const anySurnameCompatible = pSurnames.some((a) =>
+      rSurnames.some((b) => a === b || (soundex(a) && soundex(a) === soundex(b)) || levenshtein(a, b) <= 2)
+    );
+    if (!anySurnameCompatible) {
+      differences.push(`Surname differs: tree "${profile.lastName || profile.maidenName}" vs. record "${record.surname || record.maiden_name || rs}"`);
+    }
+  }
+
+  const pBirthYear = extractYear(profile.birthDate);
+  const rBirthYear = record.birth_year ?? extractYear(record.birth_date);
+  if (pBirthYear !== null && rBirthYear !== null && Math.abs(pBirthYear - rBirthYear) > 5) {
+    differences.push(`Birth year differs by ${Math.abs(pBirthYear - rBirthYear)} years: tree ${pBirthYear} vs. record ${rBirthYear}`);
+  }
+
+  const pDeathYear = extractYear(profile.deathDate);
+  const rDeathYear = record.death_year ?? extractYear(record.death_date);
+  if (pDeathYear !== null && rDeathYear !== null && Math.abs(pDeathYear - rDeathYear) > 5) {
+    differences.push(`Death year differs by ${Math.abs(pDeathYear - rDeathYear)} years: tree ${pDeathYear} vs. record ${rDeathYear}`);
+  }
+
+  const pLoc = [profile.birthPlace, profile.deathPlace, profile.location].filter(Boolean).join(' ').trim();
+  const rLoc = [record.birth_place, record.death_place, record.event_location, record.city, record.county, record.state_province, record.country]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (pLoc && rLoc && tokenOverlapScore(pLoc, rLoc) === 0) {
+    differences.push(`Locations do not overlap: tree "${pLoc}" vs. record "${rLoc}"`);
+  }
+
+  return {
+    ...base,
+    differences,
+    autoMerged: false,
+  };
 }
 
 export function redactLivingRecord<T extends RecordCandidateRow>(record: T, viewerIsAdmin: boolean): T {
