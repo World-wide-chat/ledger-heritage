@@ -560,6 +560,75 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
 
   const handleMouseUp = () => setIsDragging(false);
 
+  const touchStateRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+    startDist: number;
+    startZoom: number;
+  }>({
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    startPanX: 0,
+    startPanY: 0,
+    startDist: 0,
+    startZoom: 1,
+  });
+
+  const getTouchDistance = (t0: React.Touch, t1: React.Touch) =>
+    Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 1) {
+      if ((e.target as HTMLElement).closest('[data-tree-node="true"]')) return;
+      const t = e.touches[0];
+      touchStateRef.current = {
+        mode: 'pan',
+        startX: t.clientX,
+        startY: t.clientY,
+        startPanX: pan.x,
+        startPanY: pan.y,
+        startDist: 0,
+        startZoom: zoom,
+      };
+      setIsDragging(true);
+    } else if (e.touches.length === 2) {
+      touchStateRef.current = {
+        mode: 'pinch',
+        startX: 0,
+        startY: 0,
+        startPanX: pan.x,
+        startPanY: pan.y,
+        startDist: getTouchDistance(e.touches[0], e.touches[1]),
+        startZoom: zoom,
+      };
+      setIsDragging(false);
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const st = touchStateRef.current;
+    if (st.mode === 'pan' && e.touches.length === 1) {
+      const t = e.touches[0];
+      setPan({
+        x: st.startPanX + (t.clientX - st.startX),
+        y: st.startPanY + (t.clientY - st.startY),
+      });
+    } else if (st.mode === 'pinch' && e.touches.length === 2 && st.startDist > 0) {
+      const dist = getTouchDistance(e.touches[0], e.touches[1]);
+      const nextZoom = Math.max(0.35, Math.min(1.6, Number((st.startZoom * (dist / st.startDist)).toFixed(2))));
+      setZoom(nextZoom);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    touchStateRef.current.mode = 'none';
+    setIsDragging(false);
+  };
+
   const spouseEdges = useMemo(() => {
     const seen = new Set<string>();
     const edges: Array<{ a: PositionedNode; b: PositionedNode; marriage?: Marriage; key: string }> = [];
@@ -1185,6 +1254,10 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchEnd}
           onWheel={(e) => {
             if (e.ctrlKey || e.metaKey) {
               e.preventDefault();
@@ -1192,7 +1265,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
               setZoom((z) => Math.max(0.35, Math.min(1.6, Number((z + delta).toFixed(2)))));
             }
           }}
-          className={`flex-1 relative overflow-hidden select-none ${
+          className={`flex-1 relative overflow-hidden select-none touch-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-grab'
           }`}
           style={{
