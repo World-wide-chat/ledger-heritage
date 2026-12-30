@@ -16,6 +16,7 @@ import {
   type RecordCandidateRow,
 } from './genealogyMatching';
 import { registerSourceConnectorRoutes } from './sourceConnectorRoutes';
+import { registerMediaArchiveRoutes } from './mediaArchiveRoutes';
 
 export type HistoricalModuleType =
   | 'ancestor'
@@ -862,7 +863,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         const mediaRows = await supabase
           .from('historical_media')
           .select('record_id')
-          .not('file_url', 'is', null)
+          .or('file_url.not.is.null,storage_path.not.is.null')
           .limit(1000);
         if (!mediaRows.error) {
           mediaRecordIds = (mediaRows.data || [])
@@ -1082,7 +1083,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         unmaskedIds.length > 0
           ? supabase
               .from('historical_media')
-              .select('record_id, media_type, file_url, caption, rights_statement')
+              .select('record_id, media_type, file_url, storage_path, mime_type, caption, rights_statement')
               .in('record_id', unmaskedIds)
           : Promise.resolve({ data: [] }),
         collectionIds.length > 0
@@ -1104,8 +1105,26 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         if (!citByRec.has(c.record_id)) citByRec.set(c.record_id, c);
       }
 
-      const medByRec = new Map<string, { media_type?: string; file_url?: string | null; caption?: string | null; rights_statement?: string | null }>();
-      for (const m of (medRes.data || []) as Array<{ record_id: string; media_type?: string; file_url?: string | null; caption?: string | null; rights_statement?: string | null }>) {
+      const medByRec = new Map<
+        string,
+        {
+          media_type?: string;
+          file_url?: string | null;
+          storage_path?: string | null;
+          mime_type?: string | null;
+          caption?: string | null;
+          rights_statement?: string | null;
+        }
+      >();
+      for (const m of (medRes.data || []) as Array<{
+        record_id: string;
+        media_type?: string;
+        file_url?: string | null;
+        storage_path?: string | null;
+        mime_type?: string | null;
+        caption?: string | null;
+        rights_statement?: string | null;
+      }>) {
         if (!medByRec.has(m.record_id)) medByRec.set(m.record_id, m);
       }
 
@@ -1125,13 +1144,19 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         const med = masked ? undefined : medByRec.get(rec.id);
         const colId = typeof rec.collection_id === 'string' ? rec.collection_id : '';
         const repoId = typeof rec.repository_id === 'string' ? rec.repository_id : '';
+        const resolvedMediaUrl = med?.storage_path
+          ? `/api/historical-db/media/${rec.id}/file`
+          : med?.file_url
+            ? cleanSafeUrl(med.file_url)
+            : null;
         return {
           ...rec,
           primary_citation: cit?.citation_text || null,
           citation_confidence: cit?.confidence || null,
           accessed_at: cit?.accessed_at || (typeof rec.created_at === 'string' ? rec.created_at : null),
-          media_url: med?.file_url ? cleanSafeUrl(med.file_url) : null,
+          media_url: resolvedMediaUrl,
           media_type: med?.media_type || null,
+          media_mime_type: med?.mime_type || null,
           media_caption: med?.caption || null,
           media_rights: med?.rights_statement || null,
           collection_title: colId ? colById.get(colId) || null : null,
@@ -1197,11 +1222,21 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
       const isMasked = !admin && (redacted.is_living || redacted.is_private);
       const citations = isMasked ? [] : citationsRes.data || [];
       const accessedAt = citations[0]?.accessed_at || rec.created_at || null;
+      const rawMedia = !isMasked ? (mediaRes.data as Record<string, unknown> | null) : null;
+      const enrichedMedia = rawMedia
+        ? {
+            ...rawMedia,
+            file_url:
+              typeof rawMedia.storage_path === 'string' && rawMedia.storage_path
+                ? `/api/historical-db/media/${rec.id}/file`
+                : rawMedia.file_url || null,
+          }
+        : null;
 
       return res.json({
         record: redacted,
         details: isMasked ? null : detailRes.data || null,
-        media: isMasked ? null : mediaRes.data || null,
+        media: enrichedMedia,
         citations,
         collection: collectionRes.data || null,
         repository: repoRes.data || null,
@@ -2816,5 +2851,21 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     cleanStr,
     cleanNullableStr,
     cleanSafeUrl,
+  });
+
+  // 16. Step 5 Historical Documents & Photographs Cloud Storage Archive
+  registerMediaArchiveRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    requireAdmin,
+    writeAuditLog,
+    isUuid,
+    isMissingColumnError,
+    cleanStr,
+    cleanNullableStr,
+    cleanFilterToken,
+    cleanSafeUrl,
+    cleanStrArray,
   });
 }

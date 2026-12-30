@@ -42,6 +42,7 @@ import {
   type RecordComparisonResult,
 } from '../lib/historicalDbClient';
 import { AdminCollectionImporter } from './AdminCollectionImporter';
+import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
 import { MAX_LENGTHS, type Person } from '../types';
 
 interface HistoricalRecordsDatabaseProps {
@@ -52,7 +53,7 @@ interface HistoricalRecordsDatabaseProps {
   onImportedPerson: (personId: string) => void;
 }
 
-type SubTab = 'search' | 'matches' | 'import' | 'admin';
+type SubTab = 'search' | 'documents' | 'matches' | 'import' | 'admin';
 
 const MODULE_OPTIONS: Array<{ id: HistoricalModuleType; label: string }> = [
   { id: 'ancestor', label: 'Historical Ancestors' },
@@ -816,6 +817,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {[
             { id: 'search' as SubTab, label: 'Search & 12 Modules', icon: Search },
+            { id: 'documents' as SubTab, label: 'Documents & Photos', icon: ImageIcon },
             { id: 'matches' as SubTab, label: 'Tree Matches', icon: Sparkles },
             { id: 'import' as SubTab, label: 'Import (GEDCOM/CSV/JSON)', icon: FileUp },
             { id: 'admin' as SubTab, label: 'Admin Dashboard', icon: Shield },
@@ -856,13 +858,13 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
               <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
               <strong>Settings &gt; Secrets</strong> (never in browser code). Then run migrations{' '}
-              <code className="font-mono">001</code>–<code className="font-mono">004_worldwide_search_engine.sql</code>{' '}
+              <code className="font-mono">001</code>–<code className="font-mono">005_historical_documents_archive.sql</code>{' '}
               in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
             </p>
           ) : (
             <p className="text-xs leading-relaxed">
               Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute migrations{' '}
-              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">004_worldwide_search_engine.sql</code>, then click <strong>Refresh</strong> above.
+              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">005_historical_documents_archive.sql</code>, then click <strong>Refresh</strong> above.
             </p>
           )}
         </div>
@@ -1424,6 +1426,25 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       )}
 
+      {/* TAB 1B: HISTORICAL DOCUMENTS & PHOTOGRAPHS ARCHIVE */}
+      {subTab === 'documents' && (
+        <HistoricalDocumentsArchive
+          treeId={treeId}
+          userId={userId}
+          people={people}
+          canEdit={canEdit}
+          isAdmin={Boolean(status?.isAdmin)}
+          configured={Boolean(status?.configured)}
+          schemaReady={Boolean(status?.schemaReady)}
+          collections={collections}
+          repositories={adminData?.repositories || []}
+          onImportedPerson={onImportedPerson}
+          onStatusRefresh={loadStatus}
+          onBannerError={setBannerError}
+          onBannerNotice={setBannerNotice}
+        />
+      )}
+
       {/* TAB 2: TREE MATCHES */}
       {subTab === 'matches' && (
         <div className="space-y-4">
@@ -1797,35 +1818,54 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 </div>
 
                 {/* Attached Legal Document or Historical Photograph */}
-                {detailData.media?.file_url && isSafeHttpUrl(detailData.media.file_url) && (
-                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-2 bg-zinc-50/40 dark:bg-zinc-900/30">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                        Attached Archival {detailData.media.media_type || 'Document'}
-                      </span>
-                      <a
-                        href={detailData.media.file_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline"
-                      >
-                        Open Full Image
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                {detailData.media?.file_url &&
+                  (isSafeHttpUrl(detailData.media.file_url) ||
+                    detailData.media.file_url.startsWith('/api/historical-db/')) && (
+                    <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-2 bg-zinc-50/40 dark:bg-zinc-900/30">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                          Attached Archival {detailData.media.media_type || 'Document'}
+                          {detailData.media.original_filename ? ` (${detailData.media.original_filename})` : ''}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {detailData.media.allow_download !== false && (
+                            <a
+                              href={
+                                detailData.media.file_url.startsWith('/api/historical-db/')
+                                  ? `${detailData.media.file_url}?download=1`
+                                  : detailData.media.file_url
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-800 dark:text-emerald-400 hover:underline"
+                            >
+                              Open / Download
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      {detailData.media.mime_type === 'application/pdf' ? (
+                        <iframe
+                          src={detailData.media.file_url}
+                          title={detailData.media.caption || detailData.record.full_name}
+                          className="w-full h-80 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white"
+                        />
+                      ) : (
+                        <img
+                          src={detailData.media.file_url}
+                          alt={detailData.media.caption || detailData.record.full_name}
+                          className="max-h-72 rounded-lg border border-zinc-200 dark:border-zinc-700 object-contain mx-auto bg-white dark:bg-zinc-950"
+                        />
+                      )}
+                      {(detailData.media.caption || detailData.media.rights_statement) && (
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {detailData.media.caption}
+                          {detailData.media.rights_statement ? ` · Rights: ${detailData.media.rights_statement}` : ''}
+                        </p>
+                      )}
                     </div>
-                    <img
-                      src={detailData.media.file_url}
-                      alt={detailData.media.caption || detailData.record.full_name}
-                      className="max-h-72 rounded-lg border border-zinc-200 dark:border-zinc-700 object-contain mx-auto bg-white dark:bg-zinc-950"
-                    />
-                    {(detailData.media.caption || detailData.media.rights_statement) && (
-                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {detailData.media.caption}
-                        {detailData.media.rights_statement ? ` · Rights: ${detailData.media.rights_statement}` : ''}
-                      </p>
-                    )}
-                  </div>
-                )}
+                  )}
 
                 {detailData.record.transcript && (
                   <div className="space-y-1">

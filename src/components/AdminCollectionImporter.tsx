@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Globe,
   History,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
   Lock,
@@ -23,6 +24,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
 import { HistoricalRecordSources } from './HistoricalRecordSources';
 import { isSafeHttpUrl } from '../lib/deepSearch';
 import { parseTreeFile } from '../lib/treeImport';
@@ -47,6 +49,7 @@ export type AdminPageTab =
   | 'collections'
   | 'connectors'
   | 'import'
+  | 'documents'
   | 'sources'
   | 'history'
   | 'duplicates';
@@ -828,6 +831,7 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
     { id: 'collections', label: 'Historical Collections', icon: FolderKanban, badge: adminData.stats.collectionsCount },
     { id: 'connectors', label: 'Historical Record Sources', icon: Wifi },
     { id: 'import', label: 'Import Records', icon: FileUp },
+    { id: 'documents', label: 'Documents & Photos', icon: ImageIcon },
     { id: 'sources', label: 'Manage Sources', icon: Globe },
     { id: 'history', label: 'Import History', icon: History, badge: adminData.importJobs.length },
     { id: 'duplicates', label: 'Duplicate Review', icon: CopyCheck, badge: adminData.stats.pendingDuplicatesCount },
@@ -1955,6 +1959,21 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
             </div>
           )}
         </div>
+      )}
+
+      {/* PAGE 3B: DOCUMENTS & PHOTOGRAPHS MANAGER */}
+      {activePage === 'documents' && (
+        <HistoricalDocumentsArchive
+          isAdmin={true}
+          configured={true}
+          schemaReady={true}
+          collections={adminData.collections}
+          repositories={adminData.repositories}
+          defaultOpenUpload={true}
+          onStatusRefresh={onStatusRefresh}
+          onBannerError={onBannerError}
+          onBannerNotice={onBannerNotice}
+        />
       )}
 
       {/* Collection Inspection & Approval Drawer/Modal */}

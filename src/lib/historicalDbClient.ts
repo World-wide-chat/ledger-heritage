@@ -124,6 +124,7 @@ export interface HistoricalDbRecord {
   accessed_at?: string | null;
   media_url?: string | null;
   media_type?: string | null;
+  media_mime_type?: string | null;
   media_caption?: string | null;
   media_rights?: string | null;
   collection_title?: string | null;
@@ -133,13 +134,125 @@ export interface HistoricalDbRecord {
 export interface HistoricalMediaRow {
   record_id: string;
   media_type: string;
+  document_category?: DocumentCategory | null;
   file_url?: string | null;
   storage_path?: string | null;
+  storage_bucket?: string | null;
+  original_filename?: string | null;
+  file_size_bytes?: number | null;
+  sha256_checksum?: string | null;
   mime_type?: string | null;
   photographer_or_creator?: string | null;
   date_taken?: string | null;
   caption?: string | null;
   rights_statement?: string | null;
+  license_type?: string | null;
+  rights_confirmed?: boolean;
+  allow_download?: boolean;
+  tagged_people?: string[];
+  tagged_places?: string[];
+  tagged_dates?: string[];
+  tagged_events?: string[];
+}
+
+export type DocumentCategory =
+  | 'photograph'
+  | 'scanned_document'
+  | 'newspaper_page'
+  | 'census_document'
+  | 'vital_certificate'
+  | 'military_record'
+  | 'cemetery_photo'
+  | 'land_probate_scan'
+  | 'church_register'
+  | 'map_letter'
+  | 'other';
+
+export const DOCUMENT_CATEGORIES: Array<{ id: DocumentCategory; label: string }> = [
+  { id: 'photograph', label: 'Historical Photograph' },
+  { id: 'scanned_document', label: 'Scanned Document' },
+  { id: 'newspaper_page', label: 'Newspaper Page / Obituary' },
+  { id: 'census_document', label: 'Census Document' },
+  { id: 'vital_certificate', label: 'Vital Certificate (Birth/Marriage/Death)' },
+  { id: 'military_record', label: 'Military Record' },
+  { id: 'cemetery_photo', label: 'Cemetery / Headstone Photograph' },
+  { id: 'land_probate_scan', label: 'Land Deed / Will / Probate' },
+  { id: 'church_register', label: 'Church / Baptism Register' },
+  { id: 'map_letter', label: 'Historical Map / Letter' },
+  { id: 'other', label: 'Other Archival Material' },
+];
+
+export function documentCategoryLabel(id?: string | null): string {
+  if (!id) return 'Archival Document';
+  return DOCUMENT_CATEGORIES.find((c) => c.id === id)?.label || id;
+}
+
+export const LICENSE_TYPE_OPTIONS: Array<{ id: string; label: string }> = [
+  { id: 'public_domain', label: 'Public Domain (Expired Copyright / Pre-1929)' },
+  { id: 'open_government', label: 'Open Government / Public Archive Record' },
+  { id: 'cc0', label: 'Creative Commons CC0 (No Rights Reserved)' },
+  { id: 'cc_by', label: 'Creative Commons CC-BY (Attribution)' },
+  { id: 'cc_by_sa', label: 'Creative Commons CC-BY-SA (ShareAlike)' },
+  { id: 'authorized_permission', label: 'Authorized Archive / Rights-Holder Permission' },
+  { id: 'fair_research_restricted', label: 'Authorized View-Only (Download Disabled)' },
+];
+
+export interface HistoricalDocumentItem {
+  recordId: string;
+  title: string;
+  documentCategory: DocumentCategory;
+  mediaType: string;
+  eventDate: string | null;
+  eventYear: number | null;
+  eventLocation: string | null;
+  country: string | null;
+  stateProvince: string | null;
+  county: string | null;
+  city: string | null;
+  collectionId: string | null;
+  collectionTitle: string | null;
+  repositoryId: string | null;
+  repositoryName: string | null;
+  sourceTitle: string | null;
+  sourceUrl: string | null;
+  referenceCode: string | null;
+  citationText: string | null;
+  caption: string | null;
+  photographerOrCreator: string | null;
+  dateTaken: string | null;
+  rightsStatement: string | null;
+  licenseType: string | null;
+  rightsConfirmed: boolean;
+  allowDownload: boolean;
+  isLiving: boolean;
+  isPrivate: boolean;
+  isPublic: boolean;
+  masked: boolean;
+  mimeType: string | null;
+  originalFilename: string | null;
+  fileSizeBytes: number | null;
+  sha256Checksum: string | null;
+  hasCloudFile: boolean;
+  externalUrl: string | null;
+  previewUrl: string | null;
+  isImage: boolean;
+  isPdf: boolean;
+  taggedPeople: string[];
+  taggedPlaces: string[];
+  taggedDates: string[];
+  taggedEvents: string[];
+  createdAt: string | null;
+}
+
+export interface DocumentAccessInfo {
+  recordId: string;
+  mimeType: string;
+  originalFilename: string;
+  allowDownload: boolean;
+  isImage: boolean;
+  isPdf: boolean;
+  previewUrl: string | null;
+  downloadUrl: string | null;
 }
 
 export interface RecordComparisonResult {
