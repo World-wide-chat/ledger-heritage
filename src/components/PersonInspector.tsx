@@ -403,7 +403,9 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
       const ph = photos.find((item) => item.id === rel.avatarPhotoId);
       if (ph?.imageData) return ph.imageData;
     }
-    return rel.avatarUrl || null;
+    if (rel.avatarUrl) return rel.avatarUrl;
+    const tagged = photos.find((item) => item.imageData && item.taggedPersonIds.includes(rel.id));
+    return tagged?.imageData || null;
   };
 
   const formatLifespan = (rel: Person): string => {

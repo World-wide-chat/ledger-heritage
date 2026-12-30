@@ -5,13 +5,14 @@ import {
   buildDescendantRegister,
   exportDescendantRegisterPdf,
 } from '../lib/descendantPdf';
-import type { Marriage, Person } from '../types';
+import type { Marriage, Person, Photo } from '../types';
 
 interface ChartViewsProps {
   mode: 'pedigree' | 'fan' | 'descendant';
   treeTitle?: string;
   people: Person[];
   marriages?: Marriage[];
+  photos?: Photo[];
   rootPersonId: string | null;
   canEdit: boolean;
   onSelectRoot: (personId: string) => void;
@@ -79,6 +80,7 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
   treeTitle = 'Heritage Ledger Family Tree',
   people,
   marriages = [],
+  photos = [],
   rootPersonId,
   canEdit,
   onSelectRoot,
@@ -86,6 +88,38 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
   onQuickAddParent,
   onQuickAddChild,
 }) => {
+  const resolveAvatar = (p: Person): string | null => {
+    if (p.avatarPhotoId) {
+      const ph = photos.find((item) => item.id === p.avatarPhotoId);
+      if (ph?.imageData) return ph.imageData;
+    }
+    if (p.avatarUrl) return p.avatarUrl;
+    const tagged = photos.find((item) => item.imageData && item.taggedPersonIds.includes(p.id));
+    return tagged?.imageData || null;
+  };
+
+  const renderAvatar = (p: Person, sizeClass = 'w-9 h-9', textClass = 'text-[11px]') => {
+    const src = resolveAvatar(p);
+    const initials = `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase() || '?';
+    if (src) {
+      return (
+        <img
+          src={src}
+          alt={`${p.firstName} ${p.lastName}`}
+          referrerPolicy="no-referrer"
+          className={`${sizeClass} rounded-md object-cover shrink-0 border border-zinc-200 dark:border-zinc-700`}
+        />
+      );
+    }
+    return (
+      <div
+        className={`${sizeClass} rounded-md shrink-0 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center ${textClass} font-semibold text-zinc-600 dark:text-zinc-300`}
+      >
+        {initials}
+      </div>
+    );
+  };
+
   const fanSvgRef = useRef<SVGSVGElement | null>(null);
   const [hoveredSlot, setHoveredSlot] = useState<AncestorSlot | null>(null);
   const [showAhnentafel, setShowAhnentafel] = useState(false);
@@ -155,8 +189,10 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
             <button
               type="button"
               onClick={() => onOpenProfile(p.id)}
-              className="text-left flex-1 min-w-[180px] cursor-pointer"
+              className="text-left flex-1 min-w-[180px] flex items-center gap-2.5 cursor-pointer"
             >
+              {renderAvatar(p, 'w-9 h-9', 'text-[11px]')}
+              <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                   {p.firstName} {p.lastName}
@@ -173,6 +209,7 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
                   m. {spouses.map((sp) => `${sp.firstName} ${sp.lastName}`).join(', ')}
                 </p>
               )}
+              </div>
             </button>
             {canEdit && onQuickAddChild && (
               <button
@@ -275,12 +312,15 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
                             <button
                               type="button"
                               onClick={() => onOpenProfile(entry.person.id)}
-                              className="font-semibold text-zinc-900 dark:text-zinc-100 hover:underline cursor-pointer"
+                              className="inline-flex items-center gap-2 font-semibold text-zinc-900 dark:text-zinc-100 hover:underline cursor-pointer"
                             >
-                              <span className="font-mono text-emerald-800 dark:text-emerald-400 mr-1.5">
-                                {entry.number}.
+                              {renderAvatar(entry.person, 'w-7 h-7', 'text-[10px]')}
+                              <span>
+                                <span className="font-mono text-emerald-800 dark:text-emerald-400 mr-1.5">
+                                  {entry.number}.
+                                </span>
+                                {entry.person.firstName} {entry.person.lastName}
                               </span>
-                              {entry.person.firstName} {entry.person.lastName}
                             </button>
                             <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
                               {lifeYears(entry.person)}
@@ -444,22 +484,25 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
                 key={`slot_${s.slotIndex}`}
                 onClick={() => onOpenProfile(p.id)}
                 style={{ left, top, width: colW, height: cardH }}
-                className={`absolute rounded-lg border px-3 flex flex-col justify-center cursor-pointer transition-all bg-white dark:bg-[#141B24] ${
+                className={`absolute rounded-lg border px-2.5 flex items-center gap-2.5 cursor-pointer transition-all bg-white dark:bg-[#141B24] ${
                   s.gen === 0
                     ? 'border-emerald-800 dark:border-emerald-400 ring-2 ring-emerald-800/15'
                     : 'border-zinc-200 dark:border-zinc-700 hover:border-emerald-700 dark:hover:border-emerald-400'
                 }`}
               >
-                <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                  <span className="font-mono text-[10px] text-zinc-400 mr-1">#{s.slotIndex}</span>
-                  {p.firstName} {p.lastName}
-                </p>
-                <p className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
-                  {lifeYears(p)}
-                </p>
-                {s.gen < 3 && p.birthPlace && (
-                  <p className="text-[10px] text-zinc-400 truncate">{p.birthPlace}</p>
-                )}
+                {renderAvatar(p, s.gen === 3 ? 'w-8 h-8' : 'w-10 h-10', 'text-[10px]')}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                    <span className="font-mono text-[10px] text-zinc-400 mr-1">#{s.slotIndex}</span>
+                    {p.firstName} {p.lastName}
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    {lifeYears(p)}
+                  </p>
+                  {s.gen < 3 && p.birthPlace && (
+                    <p className="text-[10px] text-zinc-400 truncate">{p.birthPlace}</p>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -480,6 +523,7 @@ export const ChartViews: React.FC<ChartViewsProps> = ({
                     onClick={() => onOpenProfile(s.person!.id)}
                     className="text-left px-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 text-xs flex items-center gap-2 cursor-pointer"
                   >
+                    {renderAvatar(s.person!, 'w-7 h-7', 'text-[10px]')}
                     <span className="font-mono font-semibold text-emerald-800 dark:text-emerald-400 w-7 shrink-0">
                       #{s.slotIndex}
                     </span>

@@ -539,6 +539,8 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
       if (ph?.imageData) return ph.imageData;
     }
     if (p.avatarUrl) return p.avatarUrl;
+    const tagged = photos.find((item) => item.imageData && item.taggedPersonIds.includes(p.id));
+    if (tagged?.imageData) return tagged.imageData;
     return null;
   };
 
@@ -1167,6 +1169,7 @@ export const TreeCanvas: React.FC<TreeCanvasProps> = ({
           treeTitle={treeTitle}
           people={people}
           marriages={marriages}
+          photos={photos}
           rootPersonId={selectedPersonId}
           canEdit={canEdit}
           onSelectRoot={(id) => onSelectPerson(id)}

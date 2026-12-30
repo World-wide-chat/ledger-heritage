@@ -160,39 +160,63 @@ export const GenerationSnapshotView: React.FC<GenerationSnapshotViewProps> = ({
               const years = `${person.birthDate?.slice(0, 4) || '?'} – ${
                 person.isLiving ? 'Living' : person.deathDate?.slice(0, 4) || '?'
               }`;
+              const avatar =
+                (person.avatarPhotoId
+                  ? photos.find((item) => item.id === person.avatarPhotoId)?.imageData
+                  : undefined) ||
+                person.avatarUrl ||
+                photos.find((item) => item.imageData && item.taggedPersonIds.includes(person.id))
+                  ?.imageData ||
+                null;
+              const initials =
+                `${person.firstName?.[0] || ''}${person.lastName?.[0] || ''}`.toUpperCase() || '?';
               return (
                 <button
                   key={person.id}
                   type="button"
                   onClick={() => onSelectPersonInTree(person.id)}
-                  className="text-left p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors space-y-1.5 cursor-pointer"
+                  className="text-left p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors flex items-start gap-2.5 cursor-pointer"
                 >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
-                      {person.firstName} {person.lastName}
-                    </p>
-                    <span className="font-mono text-[11px] text-emerald-800 dark:text-emerald-400 shrink-0 tabular-nums">
-                      {comp.score}%
-                    </span>
-                  </div>
-                  <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">{years}</p>
-                  <div className="w-full h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        comp.score >= 80
-                          ? 'bg-emerald-700 dark:bg-emerald-500'
-                          : comp.score >= 45
-                          ? 'bg-amber-500'
-                          : 'bg-rose-500'
-                      }`}
-                      style={{ width: `${comp.score}%` }}
+                  {avatar ? (
+                    <img
+                      src={avatar}
+                      alt={`${person.firstName} ${person.lastName}`}
+                      referrerPolicy="no-referrer"
+                      className="w-10 h-10 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-700"
                     />
-                  </div>
-                  {comp.missing.length > 0 && (
-                    <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
-                      Missing: {comp.missing.join(', ')}
-                    </p>
+                  ) : (
+                    <div className="w-10 h-10 rounded-lg shrink-0 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 flex items-center justify-center text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                      {initials}
+                    </div>
                   )}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                        {person.firstName} {person.lastName}
+                      </p>
+                      <span className="font-mono text-[11px] text-emerald-800 dark:text-emerald-400 shrink-0 tabular-nums">
+                        {comp.score}%
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">{years}</p>
+                    <div className="w-full h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          comp.score >= 80
+                            ? 'bg-emerald-700 dark:bg-emerald-500'
+                            : comp.score >= 45
+                            ? 'bg-amber-500'
+                            : 'bg-rose-500'
+                        }`}
+                        style={{ width: `${comp.score}%` }}
+                      />
+                    </div>
+                    {comp.missing.length > 0 && (
+                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate">
+                        Missing: {comp.missing.join(', ')}
+                      </p>
+                    )}
+                  </div>
                 </button>
               );
             })}
