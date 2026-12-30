@@ -205,16 +205,17 @@ async function forwardJsonRequest(
       return;
     }
 
-    const location = upstream.headers.get('location');
+    const rawLocation = upstream.headers.get('location') || '';
+    const location = rawLocation && isAllowedFsHttpsUrl(rawLocation) ? rawLocation : '';
     const entityId =
-      upstream.headers.get('x-entity-id') || upstream.headers.get('x-entity-forwarded-id');
+      upstream.headers.get('x-entity-id') || upstream.headers.get('x-entity-forwarded-id') || '';
+    if (location) {
+      res.setHeader('X-FS-Location', location);
+    }
+    if (entityId) {
+      res.setHeader('X-Entity-Id', entityId);
+    }
     if (parsed) {
-      if (location && isAllowedFsHttpsUrl(location)) {
-        res.setHeader('X-FS-Location', location);
-      }
-      if (entityId) {
-        res.setHeader('X-Entity-Id', entityId);
-      }
       res.status(upstream.status).json(parsed);
       return;
     }
@@ -222,6 +223,7 @@ async function forwardJsonRequest(
     res.status(upstream.status).json({
       ...(config.emptyOkPayload ?? { ok: true }),
       ...(entityId ? { entityId } : {}),
+      ...(location ? { location } : {}),
     });
   } catch (err) {
     res.status(500).json({
