@@ -810,6 +810,12 @@ export function registerFamilySearchDiscoveryRoutes(
       const location = rawLocation && isAllowedFsHttpsUrl(rawLocation) ? rawLocation : '';
       const entityId =
         upstream.headers.get('x-entity-id') || upstream.headers.get('x-entity-forwarded-id') || '';
+      const entityIds = entityId
+        ? entityId
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : [];
       const upstreamContentType = (upstream.headers.get('content-type') || '').toLowerCase();
       const rawXml =
         !parsed && upstreamContentType.includes('xml') && rawText.trim() ? rawText : undefined;
@@ -819,6 +825,7 @@ export function registerFamilySearchDiscoveryRoutes(
         uploaded: true,
         ...(location ? { location } : {}),
         ...(entityId ? { entityId } : {}),
+        ...(entityIds.length > 0 ? { entityIds } : {}),
         data: parsed,
         ...(rawXml ? { rawXml } : {}),
       });
