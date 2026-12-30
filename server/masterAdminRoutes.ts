@@ -1123,6 +1123,42 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       apiIntegrations: { restored: 0, skipped: 0, error: null },
     };
 
+    const pickAllowed = (
+      row: Record<string, unknown>,
+      allowed: string[]
+    ): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const col of allowed) {
+        if (row[col] !== undefined) out[col] = row[col];
+      }
+      return out;
+    };
+
+    const REPO_COLS = [
+      'id', 'name', 'repository_level', 'country', 'state_province', 'county',
+      'city', 'website_url', 'contact_info', 'holdings_summary', 'api_endpoint', 'is_public',
+    ];
+    const COL_COLS = [
+      'id', 'repository_id', 'module_type', 'title', 'description', 'category',
+      'source_name', 'source_url', 'license_note', 'coverage_start_year', 'coverage_end_year',
+      'approval_status', 'is_public',
+    ];
+    const REC_COLS = [
+      'id', 'collection_id', 'repository_id', 'module_type', 'subtype', 'full_name',
+      'first_name', 'middle_name', 'surname', 'maiden_name', 'name_variants',
+      'surname_soundex', 'first_name_soundex', 'normalized_name',
+      'birth_date', 'birth_year', 'birth_place', 'death_date', 'death_year', 'death_place',
+      'event_date', 'event_year', 'event_location', 'country', 'modern_country',
+      'state_province', 'county', 'city', 'world_region', 'original_name', 'original_language',
+      'calendar_system', 'original_date_text', 'historical_jurisdiction',
+      'related_names', 'reference_code', 'source_title', 'source_url', 'source_provider_key',
+      'license_note', 'transcript', 'metadata', 'is_living', 'is_private', 'is_public', 'dedupe_hash',
+    ];
+    const CITE_COLS = [
+      'id', 'record_id', 'collection_id', 'repository_id', 'citation_text',
+      'source_title', 'source_url', 'reference_code', 'confidence', 'page_or_item', 'accessed_at',
+    ];
+
     const chunkUpsert = async (
       table: string,
       rows: Array<Record<string, unknown>>,
@@ -1135,7 +1171,8 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
         const chunk = rows.slice(i, i + chunkSize);
         const { error } = await supabase.from(table).upsert(chunk, { onConflict: conflictCol });
         if (error) {
-          results[key].error = error.message;
+          console.error(`Backup restore error on ${table}:`, error.message);
+          results[key].error = `Failed to restore ${chunk.length} row(s) in ${table}. Verify schema migrations and column constraints.`;
           results[key].skipped += chunk.length;
         } else {
           results[key].restored += chunk.length;
@@ -1143,20 +1180,47 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       }
     };
 
-    // Strip generated column `search_tsv` from historical_records before upsert
-    const safeRecords = records.map((r) => {
-      const copy = { ...r };
-      delete copy.search_tsv;
-      const likelyLiving = isLikelyLiving({
-        birthDate: copy.birth_date as string | null,
-        deathDate: copy.death_date as string | null,
-      });
-      if (likelyLiving) {
-        copy.is_living = true;
-        copy.is_public = false;
-      }
-      return copy;
-    });
+    const safeRepositories = repositories
+      .map((r) => {
+        const out = pickAllowed(r, REPO_COLS);
+        if (out.website_url !== undefined) out.website_url = cleanSafeUrl(out.website_url);
+        if (out.api_endpoint !== undefined) out.api_endpoint = cleanSafeUrl(out.api_endpoint);
+        return out;
+      })
+      .filter((r) => typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim());
+
+    const safeCollections = collections
+      .map((c) => {
+        const out = pickAllowed(c, COL_COLS);
+        if (out.source_url !== undefined) out.source_url = cleanSafeUrl(out.source_url);
+        return out;
+      })
+      .filter((c) => typeof c.id === 'string' && typeof c.title === 'string' && c.title.trim());
+
+    // Explicit allowlist + living-person safety invariant on restored records
+    const safeRecords = records
+      .map((r) => {
+        const copy = pickAllowed(r, REC_COLS);
+        if (copy.source_url !== undefined) copy.source_url = cleanSafeUrl(copy.source_url);
+        const likelyLiving = isLikelyLiving({
+          birthDate: copy.birth_date as string | null,
+          deathDate: copy.death_date as string | null,
+        });
+        if (likelyLiving) {
+          copy.is_living = true;
+          copy.is_public = false;
+        }
+        return copy;
+      })
+      .filter((r) => typeof r.id === 'string' && typeof r.full_name === 'string' && r.full_name.trim());
+
+    const safeCitations = citations
+      .map((c) => {
+        const out = pickAllowed(c, CITE_COLS);
+        if (out.source_url !== undefined) out.source_url = cleanSafeUrl(out.source_url);
+        return out;
+      })
+      .filter((c) => typeof c.id === 'string' && typeof c.citation_text === 'string');
 
     // Only allow safe metadata keys on api_integrations (never credentials)
     const safeIntegrations = apiIntegrations
@@ -1174,10 +1238,10 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
         return Boolean(s.provider_key && s.display_name && u.ok);
       });
 
-    await chunkUpsert('archive_repositories', repositories, 'id', 'repositories');
-    await chunkUpsert('historical_collections', collections, 'id', 'collections');
+    await chunkUpsert('archive_repositories', safeRepositories, 'id', 'repositories');
+    await chunkUpsert('historical_collections', safeCollections, 'id', 'collections');
     await chunkUpsert('historical_records', safeRecords, 'id', 'records');
-    await chunkUpsert('source_citations', citations, 'id', 'citations');
+    await chunkUpsert('source_citations', safeCitations, 'id', 'citations');
     await chunkUpsert('api_integrations', safeIntegrations, 'provider_key', 'apiIntegrations');
 
     await writeAuditLog(supabase, user, 'restore_backup', 'database', null, {

@@ -504,7 +504,54 @@ function workerJsonParser(req: express.Request, res: express.Response, next: exp
 
 export function createApp(options: { workerMode?: boolean } = {}) {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Baseline iframe-safe HTTP security headers (do not set X-Frame-Options)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    next();
+  });
+
+  // Lightweight in-memory sliding-window rate limiter for public & sensitive routes
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const checkRateLimit = (key: string, maxRequests: number, windowMs: number): boolean => {
+    const now = Date.now();
+    const existing = rateBuckets.get(key);
+    if (!existing || now >= existing.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      if (rateBuckets.size > 5000) {
+        for (const [k, v] of rateBuckets.entries()) {
+          if (now >= v.resetAt) rateBuckets.delete(k);
+        }
+      }
+      return true;
+    }
+    if (existing.count >= maxRequests) return false;
+    existing.count += 1;
+    return true;
+  };
+  app.use((req, res, next) => {
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    if (req.path.startsWith('/api/public/')) {
+      if (!checkRateLimit(`pub:${ip}`, 120, 60_000)) {
+        return res.status(429).json({ error: 'Too many requests. Please slow down and try again shortly.' });
+      }
+    } else if (
+      req.method === 'POST' &&
+      (req.path === '/api/historical-db/admin/restore' ||
+        req.path === '/api/historical-db/contributions' ||
+        req.path === '/api/historical-db/contributions/batch')
+    ) {
+      if (!checkRateLimit(`write:${ip}:${req.path}`, 25, 60_000)) {
+        return res.status(429).json({ error: 'Too many submissions in a short window. Please wait a minute and retry.' });
+      }
+    }
+    next();
+  });
+
   if (options.workerMode) {
     app.use(workerJsonParser);
   } else {

@@ -101,6 +101,36 @@ function validateDocumentUpload(
     };
   }
 
+  // Verify magic bytes for binary document/image data URLs to block disguised payloads
+  if (dataUrlMatch && ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(detectedMime)) {
+    const b64Payload = trimmed.slice(dataUrlMatch[0].length).replace(/\s+/g, '');
+    const headBuf = Buffer.from(b64Payload.slice(0, 32), 'base64');
+    const isPdf = detectedMime === 'application/pdf' && /^\s*%PDF-/.test(headBuf.toString('latin1'));
+    const isPng =
+      detectedMime === 'image/png' &&
+      headBuf.length >= 8 &&
+      headBuf[0] === 0x89 && headBuf[1] === 0x50 && headBuf[2] === 0x4e && headBuf[3] === 0x47;
+    const isJpeg =
+      detectedMime === 'image/jpeg' &&
+      headBuf.length >= 3 &&
+      headBuf[0] === 0xff && headBuf[1] === 0xd8 && headBuf[2] === 0xff;
+    const isWebp =
+      detectedMime === 'image/webp' &&
+      headBuf.length >= 12 &&
+      headBuf.subarray(0, 4).toString('latin1') === 'RIFF' &&
+      headBuf.subarray(8, 12).toString('latin1') === 'WEBP';
+    if (!(isPdf || isPng || isJpeg || isWebp)) {
+      return {
+        ok: false,
+        error: 'Uploaded file contents do not match the declared PDF or image format.',
+        data: null,
+        mimeType: null,
+        name: null,
+        sizeBytes: null,
+      };
+    }
+  }
+
   const base64Body = dataUrlMatch ? trimmed.slice(dataUrlMatch[0].length) : '';
   const sizeBytes = base64Body ? Math.floor((base64Body.length * 3) / 4) : null;
   const safeName = cleanStr(documentName, 160) || null;
