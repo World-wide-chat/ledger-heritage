@@ -533,6 +533,17 @@ export function createApp(options: { workerMode?: boolean } = {}) {
         error: 'FAMILYSEARCH_CLIENT_ID is not configured in Settings > Secrets.',
       });
     }
+    if (clientId.length < 8) {
+      return res.status(400).json({
+        error: `FAMILYSEARCH_CLIENT_ID looks incomplete (${clientId.length} characters). Replace it in Settings > Secrets with your full registered FamilySearch App Key from developers.familysearch.org.`,
+      });
+    }
+    if (/^[A-Za-z0-9]{4}-[A-Za-z0-9]{3}$/.test(clientId)) {
+      return res.status(400).json({
+        error:
+          'FAMILYSEARCH_CLIENT_ID looks like a 7-character Person ID (XXXX-XXX), not an OAuth App Key. Replace it in Settings > Secrets with your registered App Key from developers.familysearch.org.',
+      });
+    }
 
     const { state, nonce, codeChallenge } = createOAuthState();
     res.cookie(FAMILYSEARCH_STATE_COOKIE_NAME, nonce, {
@@ -721,7 +732,10 @@ export function createApp(options: { workerMode?: boolean } = {}) {
 
   // FamilySearch OAuth 2.0 connection status & user profile lookup
   app.get('/api/familysearch/auth/status', async (req, res) => {
-    const configured = Boolean(process.env['FAMILYSEARCH_CLIENT_ID']?.trim());
+    const rawClientId = process.env['FAMILYSEARCH_CLIENT_ID']?.trim() || '';
+    const clientIdTooShort = rawClientId.length > 0 && rawClientId.length < 8;
+    const clientIdLooksLikePid = /^[A-Za-z0-9]{4}-[A-Za-z0-9]{3}$/.test(rawClientId);
+    const configured = Boolean(rawClientId) && !clientIdTooShort && !clientIdLooksLikePid;
     const cookies = parseCookies(req.headers.cookie);
     const sid = cookies[FAMILYSEARCH_SESSION_COOKIE_NAME];
     let session = getFamilySearchSession(sid);
