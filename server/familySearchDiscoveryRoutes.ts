@@ -646,10 +646,12 @@ export function registerFamilySearchDiscoveryRoutes(
       'image/bmp',
       'application/pdf',
       'text/plain',
+      'text/html',
       'application/json',
       'application/x-fs-v1+json',
       'application/x-gedcomx-v1+json',
       'multipart/form-data',
+      'multipart/mixed',
     ]);
 
     const fullContentTypeHeader = String(req.headers['content-type'] || 'application/octet-stream');
@@ -660,23 +662,36 @@ export function registerFamilySearchDiscoveryRoutes(
     }
 
     let outgoingContentType = rawContentType;
-    if (rawContentType === 'multipart/form-data') {
+    if (rawContentType === 'multipart/form-data' || rawContentType === 'multipart/mixed') {
       const boundaryMatch = fullContentTypeHeader.match(/;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
       const boundary = (boundaryMatch?.[1] || boundaryMatch?.[2] || '').trim();
       if (!boundary || boundary.length > 70 || !/^[A-Za-z0-9'()+_,-./:=?]+$/.test(boundary)) {
         res.status(400).json({ error: 'Invalid or missing multipart boundary.' });
         return;
       }
-      outgoingContentType = `multipart/form-data; boundary=${boundary}`;
+      outgoingContentType = `${rawContentType}; boundary=${boundary}`;
     }
 
     const qs = new URLSearchParams();
     appendAllowedQueryParams(qs, req.query, ['title', 'description', 'filename', 'type']);
     const queryStr = qs.toString();
 
+    const ALLOWED_ACCEPT_TYPES = new Set([
+      'application/json',
+      'application/x-fs-v1+json',
+      'application/x-gedcomx-v1+json',
+      'application/x-fs-v1+xml',
+      'application/x-gedcomx-v1+xml',
+      'application/xml',
+    ]);
+    const requestedAccept = String(req.headers['accept'] || '').trim().toLowerCase();
+    const outgoingAccept = ALLOWED_ACCEPT_TYPES.has(requestedAccept)
+      ? requestedAccept
+      : 'application/x-fs-v1+json, application/json';
+
     const headers: Record<string, string> = {
       Authorization: `Bearer ${auth.session.accessToken}`,
-      Accept: 'application/x-fs-v1+json, application/json',
+      Accept: outgoingAccept,
       'Content-Type': outgoingContentType,
     };
 
@@ -795,12 +810,17 @@ export function registerFamilySearchDiscoveryRoutes(
       const location = rawLocation && isAllowedFsHttpsUrl(rawLocation) ? rawLocation : '';
       const entityId =
         upstream.headers.get('x-entity-id') || upstream.headers.get('x-entity-forwarded-id') || '';
+      const upstreamContentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const rawXml =
+        !parsed && upstreamContentType.includes('xml') && rawText.trim() ? rawText : undefined;
+
       res.status(upstream.status === 204 ? 200 : upstream.status).json({
         ok: true,
         uploaded: true,
         ...(location ? { location } : {}),
         ...(entityId ? { entityId } : {}),
         data: parsed,
+        ...(rawXml ? { rawXml } : {}),
       });
     } catch (err) {
       res.status(500).json({
