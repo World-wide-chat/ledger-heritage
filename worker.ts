@@ -20,6 +20,8 @@ export default {
     if (
       pathname === '/api' ||
       pathname.startsWith('/api/') ||
+      pathname === '/robots.txt' ||
+      pathname === '/sitemap.xml' ||
       pathname === '/auth/familysearch/callback' ||
       pathname === '/auth/familysearch/callback/'
     ) {
