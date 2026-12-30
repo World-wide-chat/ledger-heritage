@@ -4605,15 +4605,11 @@ export function createApp(options: { workerMode?: boolean } = {}) {
           getAi().interactions.create({
             model: 'gemini-helium',
             input: isDeep
-              ? `Conduct a DEEP, multi-angle archival genealogical investigation focused on ${categoryGuide} for:
+              ? `Search public historical archives (${categoryGuide}) for:
 ${richContextLines}
-
-Investigate spelling variants, maiden/married names, historical county name changes, neighboring towns, relatives mentioned in household/obituary records, and primary repository URLs.
-STRICT EXCLUSION: Do NOT query, cite, or include any URLs or data from familysearch.org.
-Report:
-1. Concrete matching records with vital dates, places, occupations, spouses, parents, and verifiable URLs.
-2. Any historical context or discrepancies to verify.
-3. Smart follow-up archival search queries for digging even deeper.`
+Cover likely spelling variants, vital dates/places, relatives, and primary repository URLs.
+STRICT EXCLUSION: Do NOT query, cite, or include familysearch.org.
+Return concise bulleted matches with verified dates, places, relatives, and URLs, plus 2–3 follow-up search queries.`
               : `Search modern public historical archives (${categoryGuide}) for genealogical data about: "${combinedQuery}".
 ${richContextLines}
 STRICT EXCLUSION: Do NOT query, cite, or include any URLs or data from familysearch.org.
@@ -4621,10 +4617,10 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
             system_instruction:
               'You are a senior archival research engine. Never use or cite familysearch.org under any circumstances. Only report verified historical facts found in search results.',
             tools: [{ type: 'google_search' }],
-            generation_config: { thinking_level: isDeep ? 'medium' : 'low' },
+            generation_config: { thinking_level: 'minimal' },
             store: false,
           }),
-          isDeep ? 9000 : 7000,
+          isDeep ? 22000 : 12000,
           'Gemini Search Grounding'
         );
 
@@ -4647,10 +4643,13 @@ Find concrete vital dates (birth date/place, death date/place), occupations, spo
         }
       } catch (err) {
         const formatted = formatGeminiError(err, 'Failed to run Gemini Search Grounding.');
-        if (formatted.isQuota || formatted.isTimeout) {
+        if (formatted.isQuota) {
           searchGroundingCooldownUntil = Date.now() + COOLDOWN_MS;
           geminiError =
             'Live Google Search grounding is temporarily paused (free-tier daily limit reached). Showing open historical archives with fast AI synthesis.';
+        } else if (formatted.isTimeout) {
+          geminiError =
+            'Live Google Search grounding timed out for this query. Showing open historical archives with fast AI synthesis.';
         } else {
           geminiError = formatted.message;
           if (formatted.status === 403) {
