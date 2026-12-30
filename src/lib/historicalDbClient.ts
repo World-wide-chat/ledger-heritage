@@ -14,6 +14,42 @@ export type HistoricalModuleType =
   | 'repository'
   | 'citation';
 
+export type CollectionCategory =
+  | 'us_census'
+  | 'birth_death'
+  | 'marriage'
+  | 'military'
+  | 'immigration'
+  | 'cemetery'
+  | 'historical_newspapers'
+  | 'church'
+  | 'land_probate'
+  | 'international';
+
+export type CollectionApprovalStatus = 'pending_review' | 'approved' | 'rejected';
+
+export const COLLECTION_CATEGORIES: Array<{
+  id: CollectionCategory;
+  label: string;
+  defaultModule: HistoricalModuleType;
+}> = [
+  { id: 'us_census', label: 'U.S. Census', defaultModule: 'census' },
+  { id: 'birth_death', label: 'Birth and death records', defaultModule: 'vital' },
+  { id: 'marriage', label: 'Marriage records', defaultModule: 'vital' },
+  { id: 'military', label: 'Military records', defaultModule: 'military' },
+  { id: 'immigration', label: 'Immigration records', defaultModule: 'immigration' },
+  { id: 'cemetery', label: 'Cemetery records', defaultModule: 'burial' },
+  { id: 'historical_newspapers', label: 'Historical newspapers', defaultModule: 'newspaper' },
+  { id: 'church', label: 'Church records', defaultModule: 'church' },
+  { id: 'land_probate', label: 'Land and probate records', defaultModule: 'land_probate' },
+  { id: 'international', label: 'International genealogy records', defaultModule: 'ancestor' },
+];
+
+export function collectionCategoryLabel(id?: string | null): string {
+  if (!id) return 'Uncategorized';
+  return COLLECTION_CATEGORIES.find((c) => c.id === id)?.label || id;
+}
+
 export interface HistoricalModuleInfo {
   id: HistoricalModuleType;
   label: string;
@@ -39,6 +75,7 @@ export interface HistoricalDbStatus {
 export interface HistoricalDbRecord {
   id: string;
   collection_id?: string | null;
+  collection_category?: CollectionCategory | null;
   repository_id?: string | null;
   module_type: HistoricalModuleType;
   subtype?: string | null;
@@ -77,6 +114,11 @@ export interface HistoricalCollection {
   slug: string;
   title: string;
   module_type: HistoricalModuleType;
+  category?: CollectionCategory;
+  approval_status?: CollectionApprovalStatus;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  review_notes?: string | null;
   description?: string | null;
   date_start_year?: number | null;
   date_end_year?: number | null;
@@ -100,13 +142,22 @@ export interface ArchiveRepository {
   county?: string | null;
   city?: string | null;
   website_url?: string | null;
+  contact_info?: string | null;
   holdings_summary?: string | null;
+  api_endpoint?: string | null;
   is_public: boolean;
+}
+
+export interface ImportRowError {
+  rowIndex: number;
+  name: string;
+  message: string;
 }
 
 export interface ImportJob {
   id: string;
   collection_id?: string | null;
+  collection_category?: string | null;
   source_format: string;
   source_name: string;
   source_url?: string | null;
@@ -116,9 +167,24 @@ export interface ImportJob {
   duplicate_rows: number;
   skipped_rows: number;
   error_message?: string | null;
+  error_details?: ImportRowError[];
   started_by?: string | null;
   started_at: string;
   completed_at?: string | null;
+}
+
+export interface DuplicateRecordPreview {
+  id: string;
+  full_name: string;
+  module_type: string;
+  birth_year?: number | null;
+  death_year?: number | null;
+  event_year?: number | null;
+  event_location?: string | null;
+  birth_place?: string | null;
+  source_title?: string | null;
+  source_url?: string | null;
+  reference_code?: string | null;
 }
 
 export interface DuplicateCandidate {
@@ -126,9 +192,11 @@ export interface DuplicateCandidate {
   reason: string;
   confidence: number;
   status: string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
   created_at: string;
-  primary?: { id: string; full_name: string; module_type: string; event_year?: number | null; source_title?: string | null } | null;
-  duplicate?: { id: string; full_name: string; module_type: string; event_year?: number | null; source_title?: string | null } | null;
+  primary?: DuplicateRecordPreview | null;
+  duplicate?: DuplicateRecordPreview | null;
 }
 
 export interface ApiIntegrationItem {
@@ -136,10 +204,24 @@ export interface ApiIntegrationItem {
   provider_key: string;
   display_name: string;
   base_url: string;
+  auth_env_var?: string | null;
   enabled: boolean;
   last_synced_at?: string | null;
   last_status?: string | null;
   notes?: string | null;
+}
+
+export interface AdminCitationItem {
+  id: string;
+  record_id?: string | null;
+  collection_id?: string | null;
+  repository_id?: string | null;
+  citation_text: string;
+  source_title?: string | null;
+  source_url?: string | null;
+  reference_code?: string | null;
+  confidence?: string;
+  created_at: string;
 }
 
 export interface AuditLogItem {
@@ -163,6 +245,8 @@ export interface AdminOverviewData {
   importJobs: ImportJob[];
   duplicates: DuplicateCandidate[];
   integrations: ApiIntegrationItem[];
+  integrationKeyStatus?: Record<string, boolean>;
+  citations?: AdminCitationItem[];
   auditLogs: AuditLogItem[];
 }
 

@@ -171,14 +171,16 @@ export function computeRecordDedupeHash(input: {
   eventYear?: number | null;
   location?: string | null;
   referenceCode?: string | null;
+  sourceUrl?: string | null;
 }): string {
+  const sourceIdent = normalizeText(input.referenceCode) || normalizeText(input.sourceUrl);
   const key = [
     normalizeText(input.moduleType),
     normalizeText(input.fullName),
     input.birthYear ?? '',
     input.eventYear ?? '',
     normalizeText(input.location),
-    normalizeText(input.referenceCode),
+    sourceIdent,
   ].join('|');
   return crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
 }

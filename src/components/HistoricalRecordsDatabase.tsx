@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Building2,
   Check,
   Database,
-  Download,
   ExternalLink,
   FileUp,
   Loader2,
@@ -14,7 +12,6 @@ import {
   Search,
   Shield,
   Sparkles,
-  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -24,15 +21,18 @@ import { isSafeHttpUrl, normalizeUrl, safeStr } from '../lib/deepSearch';
 import { parseTreeFile } from '../lib/treeImport';
 import {
   apiFetchJson,
-  getAuthHeaders,
+  COLLECTION_CATEGORIES,
+  collectionCategoryLabel,
   moduleLabel,
   type AdminOverviewData,
+  type CollectionCategory,
   type HistoricalCollection,
   type HistoricalDbRecord,
   type HistoricalDbStatus,
   type HistoricalModuleType,
   type ProfileMatchGroup,
 } from '../lib/historicalDbClient';
+import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { MAX_LENGTHS, type Person } from '../types';
 
 interface HistoricalRecordsDatabaseProps {
@@ -151,6 +151,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   const [stateProvince, setStateProvince] = useState('');
   const [county, setCounty] = useState('');
   const [moduleFilter, setModuleFilter] = useState<'all' | HistoricalModuleType>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | CollectionCategory>('all');
   const [includeVariants, setIncludeVariants] = useState(true);
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<HistoricalDbRecord[]>([]);
@@ -177,6 +178,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   // Import state
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [importFormat, setImportFormat] = useState<'gedcom' | 'csv' | 'json'>('csv');
+  const [importCategory, setImportCategory] = useState<CollectionCategory>('us_census');
   const [importModule, setImportModule] = useState<HistoricalModuleType>('census');
   const [importCollectionId, setImportCollectionId] = useState('');
   const [importSourceName, setImportSourceName] = useState('');
@@ -189,16 +191,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   // Admin Dashboard state
   const [adminData, setAdminData] = useState<AdminOverviewData | null>(null);
   const [adminLoading, setAdminLoading] = useState(false);
-  const [newColTitle, setNewColTitle] = useState('');
-  const [newColModule, setNewColModule] = useState<HistoricalModuleType>('census');
-  const [newColCountry, setNewColCountry] = useState('');
-  const [newColSourceUrl, setNewColSourceUrl] = useState('');
-  const [newRepoName, setNewRepoName] = useState('');
-  const [newRepoLevel, setNewRepoLevel] = useState('national');
-  const [newRepoCountry, setNewRepoCountry] = useState('');
-  const [syncProvider, setSyncProvider] = useState('chronicling_america');
-  const [syncQuery, setSyncQuery] = useState('');
-  const [syncBusy, setSyncBusy] = useState(false);
+  const [dupStatusFilter, setDupStatusFilter] = useState('pending');
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -226,7 +219,9 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     setAdminLoading(true);
     setBannerError(null);
     try {
-      const data = await apiFetchJson<AdminOverviewData>('/api/historical-db/admin/overview');
+      const data = await apiFetchJson<AdminOverviewData>(
+        `/api/historical-db/admin/overview?dupStatus=${encodeURIComponent(dupStatusFilter)}`
+      );
       setAdminData(data);
       setCollections(data.collections || []);
     } catch (err) {
@@ -234,7 +229,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     } finally {
       setAdminLoading(false);
     }
-  }, [status?.isAdmin]);
+  }, [dupStatusFilter, status?.isAdmin]);
 
   useEffect(() => {
     if (subTab === 'admin' && status?.isAdmin) {
@@ -264,6 +259,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       if (stateProvince.trim()) params.set('state', stateProvince.trim());
       if (county.trim()) params.set('county', county.trim());
       if (mod !== 'all') params.set('moduleType', mod);
+      if (categoryFilter !== 'all') params.set('collectionCategory', categoryFilter);
       params.set('includeVariants', String(includeVariants));
       params.set('limit', '40');
 
@@ -540,10 +536,12 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
           method: 'POST',
           body: JSON.stringify({
             jobId,
+            rowOffset: i,
             sourceFormat: importFormat,
             sourceName: importSourceName.trim() || `${importFormat.toUpperCase()} Import`,
             sourceUrl: importSourceUrl.trim() || undefined,
             collectionId: importCollectionId || undefined,
+            collectionCategory: importCategory,
             defaultModuleType: importModule,
             totalRowsHint: parsedItems.length,
             isFinalBatch,
@@ -577,136 +575,6 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       await loadStatus();
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to claim admin access.');
-    }
-  };
-
-  const handleCreateCollection = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newColTitle.trim()) return;
-    setBannerError(null);
-    try {
-      await apiFetchJson('/api/historical-db/collections', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: newColTitle.trim(),
-          moduleType: newColModule,
-          country: newColCountry.trim() || undefined,
-          sourceUrl: newColSourceUrl.trim() || undefined,
-        }),
-      });
-      setNewColTitle('');
-      setNewColCountry('');
-      setNewColSourceUrl('');
-      setBannerNotice('Collection created.');
-      await loadAdminOverview();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to create collection.');
-    }
-  };
-
-  const handleCreateRepository = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newRepoName.trim()) return;
-    setBannerError(null);
-    try {
-      await apiFetchJson('/api/historical-db/repositories', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newRepoName.trim(),
-          repositoryLevel: newRepoLevel,
-          country: newRepoCountry.trim() || undefined,
-        }),
-      });
-      setNewRepoName('');
-      setNewRepoCountry('');
-      setBannerNotice('Archive repository added.');
-      await loadAdminOverview();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to create repository.');
-    }
-  };
-
-  const handleToggleCollectionVisibility = async (col: HistoricalCollection) => {
-    try {
-      await apiFetchJson(`/api/historical-db/collections/${col.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ isPublic: !col.is_public }),
-      });
-      await loadAdminOverview();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to update collection.');
-    }
-  };
-
-  const handleDeleteCollection = async (colId: string) => {
-    try {
-      await apiFetchJson(`/api/historical-db/collections/${colId}`, { method: 'DELETE' });
-      await loadAdminOverview();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to delete collection.');
-    }
-  };
-
-  const handleReviewDuplicate = async (dupId: string, nextStatus: string) => {
-    try {
-      await apiFetchJson(`/api/historical-db/admin/duplicates/${dupId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      await loadAdminOverview();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to update duplicate.');
-    }
-  };
-
-  const handleSyncExternalArchive = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!syncQuery.trim() || syncBusy) return;
-    setSyncBusy(true);
-    setBannerError(null);
-    setBannerNotice(null);
-    try {
-      const res = await apiFetchJson<{
-        fetchedCount: number;
-        importedCount: number;
-        duplicateCount: number;
-        message?: string;
-      }>('/api/historical-db/integrations/sync', {
-        method: 'POST',
-        body: JSON.stringify({
-          providerKey: syncProvider,
-          query: syncQuery.trim(),
-          collectionId: importCollectionId || undefined,
-        }),
-      });
-      setBannerNotice(
-        res.message ||
-          `Synced ${res.fetchedCount} live result(s): imported ${res.importedCount}, flagged ${res.duplicateCount} possible duplicate(s).`
-      );
-      await loadAdminOverview();
-      await loadStatus();
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'External sync failed.');
-    } finally {
-      setSyncBusy(false);
-    }
-  };
-
-  const handleDownloadBackup = async () => {
-    setBannerError(null);
-    try {
-      const headers = await getAuthHeaders(false);
-      const res = await fetch('/api/historical-db/admin/backup', { headers });
-      if (!res.ok) throw new Error('Unable to generate backup.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `heritage-ledger-supabase-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Backup download failed.');
     }
   };
 
@@ -795,12 +663,14 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
               <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
               <strong>Settings &gt; Secrets</strong> (never in browser code). Then run{' '}
-              <code className="font-mono">supabase/migrations/001_historical_records_schema.sql</code> in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
+              <code className="font-mono">supabase/migrations/001_historical_records_schema.sql</code> and{' '}
+              <code className="font-mono">supabase/migrations/002_collection_importer_workflow.sql</code> in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
             </p>
           ) : (
             <p className="text-xs leading-relaxed">
               Connected to Supabase, but the 12-module tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute{' '}
-              <code className="font-mono font-semibold">supabase/migrations/001_historical_records_schema.sql</code>, then click <strong>Refresh</strong> above.
+              <code className="font-mono font-semibold">supabase/migrations/001_historical_records_schema.sql</code> followed by{' '}
+              <code className="font-mono font-semibold">supabase/migrations/002_collection_importer_workflow.sql</code>, then click <strong>Refresh</strong> above.
             </p>
           )}
         </div>
@@ -950,16 +820,29 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 Search Database
               </button>
             </div>
-
-            <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeVariants}
-                onChange={(e) => setIncludeVariants(e.target.checked)}
-                className="rounded border-zinc-300 text-emerald-800 focus:ring-emerald-700"
-              />
-              Include spelling variations & historical name variants (Soundex + nicknames like William/Wm/Bill, Elizabeth/Eliza/Betsy)
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeVariants}
+                  onChange={(e) => setIncludeVariants(e.target.checked)}
+                  className="rounded border-zinc-300 text-emerald-800 focus:ring-emerald-700"
+                />
+                Include spelling variations & historical name variants (Soundex + nicknames like William/Wm/Bill, Elizabeth/Eliza/Betsy)
+              </label>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as 'all' | CollectionCategory)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+              >
+                <option value="all">All collection categories</option>
+                {COLLECTION_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </form>
 
           {hasSearched && (
@@ -983,7 +866,9 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                             <span className="font-medium text-emerald-800 dark:text-emerald-400">
-                              {moduleLabel(rec.module_type)}
+                              {rec.collection_category
+                                ? `${collectionCategoryLabel(rec.collection_category)} · ${moduleLabel(rec.module_type)}`
+                                : moduleLabel(rec.module_type)}
                             </span>
                             {rec.is_living && (
                               <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
@@ -1180,15 +1065,20 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Default Module</span>
+              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Collection Category</span>
               <select
-                value={importModule}
-                onChange={(e) => setImportModule(e.target.value as HistoricalModuleType)}
+                value={importCategory}
+                onChange={(e) => {
+                  const cat = e.target.value as CollectionCategory;
+                  setImportCategory(cat);
+                  const matched = COLLECTION_CATEGORIES.find((c) => c.id === cat);
+                  if (matched) setImportModule(matched.defaultModule);
+                }}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
               >
-                {MODULE_OPTIONS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
+                {COLLECTION_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
                   </option>
                 ))}
               </select>
@@ -1292,7 +1182,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       )}
 
-      {/* TAB 4: ADMINISTRATOR DASHBOARD */}
+      {/* TAB 4: ADMINISTRATOR DASHBOARD (5 Collection Importer Pages) */}
       {subTab === 'admin' && (
         <div className="space-y-4">
           {!status?.isAdmin ? (
@@ -1302,7 +1192,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 Administrator Access Required
               </h3>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-md mx-auto">
-                Only authorized administrators listed in <code className="font-mono">HISTORICAL_ADMIN_EMAILS</code> or the database <code className="font-mono">admin_users</code> table can manage collections, run bulk imports, review duplicates, or download backups.
+                Only authorized administrators listed in <code className="font-mono">HISTORICAL_ADMIN_EMAILS</code> or the database <code className="font-mono">admin_users</code> table can access Historical Collections, Import Records, Manage Sources, Import History, and Duplicate Review.
               </p>
               {status?.canBootstrapAdmin && (
                 <button
@@ -1315,261 +1205,19 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 </button>
               )}
             </div>
-          ) : adminLoading && !adminData ? (
-            <div className="p-10 flex items-center justify-center gap-2 text-sm text-zinc-500">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Loading admin dashboard...
-            </div>
-          ) : adminData ? (
-            <>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                {[
-                  { label: 'Total Records', value: adminData.stats.totalRecords },
-                  { label: 'Living Protected', value: adminData.stats.livingProtectedCount },
-                  { label: 'Private', value: adminData.stats.privateCount },
-                  { label: 'Collections', value: adminData.stats.collectionsCount },
-                  { label: 'Pending Dups', value: adminData.stats.pendingDuplicatesCount },
-                ].map((s) => (
-                  <div
-                    key={s.label}
-                    className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] p-3.5"
-                  >
-                    <p className="text-[11px] uppercase tracking-wide text-zinc-500">{s.label}</p>
-                    <p className="text-xl font-semibold tabular-nums mt-0.5 text-zinc-900 dark:text-zinc-100">
-                      {s.value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-zinc-500">
-                  Migration: <code className="font-mono">{status.migrationVersion || '001'}</code>
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadBackup()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download JSON Backup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void loadAdminOverview()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Refresh
-                  </button>
-                </div>
-              </div>
-
-              {/* Manage Collections */}
-              <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-4">
-                <h3 className="text-base font-serif font-medium">Collections</h3>
-                <form onSubmit={(e) => void handleCreateCollection(e)} className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newColTitle}
-                    onChange={(e) => setNewColTitle(e.target.value)}
-                    placeholder="Collection title"
-                    className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  />
-                  <select
-                    value={newColModule}
-                    onChange={(e) => setNewColModule(e.target.value as HistoricalModuleType)}
-                    className="px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  >
-                    {MODULE_OPTIONS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={newColCountry}
-                    onChange={(e) => setNewColCountry(e.target.value)}
-                    placeholder="Country"
-                    className="px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white dark:bg-emerald-600 cursor-pointer"
-                  >
-                    Create Collection
-                  </button>
-                </form>
-                <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                  {adminData.collections.map((c) => (
-                    <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="font-medium text-zinc-900 dark:text-zinc-100">{c.title}</span>
-                        <span className="text-zinc-500 ml-2">
-                          {moduleLabel(c.module_type)} · {c.record_count} rec
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleCollectionVisibility(c)}
-                          className="px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 cursor-pointer"
-                        >
-                          {c.is_public ? 'Public' : 'Hidden'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteCollection(c.id)}
-                          className="p-1 text-zinc-400 hover:text-red-600 cursor-pointer"
-                          aria-label="Delete collection"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Repositories */}
-              <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-3">
-                <h3 className="text-base font-serif font-medium flex items-center gap-2">
-                  <Building2 className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
-                  Archive Repositories (County, State, National, International)
-                </h3>
-                <form onSubmit={(e) => void handleCreateRepository(e)} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newRepoName}
-                    onChange={(e) => setNewRepoName(e.target.value)}
-                    placeholder="Repository name"
-                    className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  />
-                  <select
-                    value={newRepoLevel}
-                    onChange={(e) => setNewRepoLevel(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  >
-                    <option value="county">County</option>
-                    <option value="state">State / Province</option>
-                    <option value="national">National</option>
-                    <option value="international">International</option>
-                    <option value="university">University</option>
-                    <option value="church">Church</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="px-3 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white dark:bg-emerald-600 cursor-pointer"
-                  >
-                    Add Repository
-                  </button>
-                </form>
-              </div>
-
-              {/* Authorized Open-Archive API Sync */}
-              <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-3">
-                <h3 className="text-base font-serif font-medium">Authorized Open-Archive API Sync</h3>
-                <p className="text-xs text-zinc-500">
-                  Pulls live records directly from allowlisted public archive APIs (no fake records).
-                </p>
-                <form onSubmit={(e) => void handleSyncExternalArchive(e)} className="flex flex-wrap gap-2">
-                  <select
-                    value={syncProvider}
-                    onChange={(e) => setSyncProvider(e.target.value)}
-                    className="px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  >
-                    {adminData.integrations.map((item) => (
-                      <option key={item.provider_key} value={item.provider_key}>
-                        {item.display_name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    required
-                    value={syncQuery}
-                    onChange={(e) => setSyncQuery(e.target.value)}
-                    placeholder="Surname, town, or topic..."
-                    className="flex-1 min-w-[180px] px-3 py-2 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900"
-                  />
-                  <button
-                    type="submit"
-                    disabled={syncBusy}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white dark:bg-emerald-600 disabled:opacity-60 cursor-pointer"
-                  >
-                    {syncBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Sync Live Records
-                  </button>
-                </form>
-              </div>
-
-              {/* Pending Duplicates Queue */}
-              {adminData.duplicates.length > 0 && (
-                <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-3">
-                  <h3 className="text-base font-serif font-medium">Duplicate Review Queue</h3>
-                  {adminData.duplicates.map((d) => (
-                    <div key={d.id} className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 space-y-2 text-xs">
-                      <p className="font-medium">
-                        {d.primary?.full_name || 'Primary'} ↔ {d.duplicate?.full_name || 'Candidate'}
-                      </p>
-                      <p className="text-zinc-500">{d.reason}</p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleReviewDuplicate(d.id, 'confirmed_duplicate')}
-                          className="px-2.5 py-1 rounded border border-amber-400 text-amber-800 dark:text-amber-300 cursor-pointer"
-                        >
-                          Confirm Duplicate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleReviewDuplicate(d.id, 'not_duplicate')}
-                          className="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 cursor-pointer"
-                        >
-                          Not a Duplicate
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Import Jobs Log */}
-              {adminData.importJobs.length > 0 && (
-                <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-2">
-                  <h3 className="text-base font-serif font-medium">Recent Import Jobs</h3>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="text-zinc-500 border-b border-zinc-100 dark:border-zinc-800">
-                        <tr>
-                          <th className="py-2 pr-3">Source</th>
-                          <th className="py-2 pr-3">Format</th>
-                          <th className="py-2 pr-3">Imported</th>
-                          <th className="py-2 pr-3">Dups</th>
-                          <th className="py-2">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                        {adminData.importJobs.map((j) => (
-                          <tr key={j.id}>
-                            <td className="py-2 pr-3">{j.source_name}</td>
-                            <td className="py-2 pr-3 uppercase font-mono">{j.source_format}</td>
-                            <td className="py-2 pr-3 font-mono tabular-nums">{j.imported_rows}</td>
-                            <td className="py-2 pr-3 font-mono tabular-nums">{j.duplicate_rows}</td>
-                            <td className="py-2 capitalize">{j.status}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : null}
+          ) : (
+            <AdminCollectionImporter
+              adminData={adminData}
+              adminLoading={adminLoading}
+              migrationVersion={status?.migrationVersion || null}
+              dupStatusFilter={dupStatusFilter}
+              onChangeDupStatusFilter={(next) => setDupStatusFilter(next)}
+              onRefresh={loadAdminOverview}
+              onStatusRefresh={loadStatus}
+              onBannerError={setBannerError}
+              onBannerNotice={setBannerNotice}
+            />
+          )}
         </div>
       )}
 
