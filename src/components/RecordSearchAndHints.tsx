@@ -31,6 +31,7 @@ import {
 import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
 import { MAX_LENGTHS, type FamilyTree, type Person, type WebRecordCandidate } from '../types';
 import { OwnArchiveDatabase } from './OwnArchiveDatabase';
+import { HistoricalRecordsDatabase } from './HistoricalRecordsDatabase';
 
 interface RecordSearchAndHintsProps {
   treeId: string;
@@ -93,7 +94,7 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   const [mergeTargetByKey, setMergeTargetByKey] = useState<Record<string, string>>({});
   const [logSaved, setLogSaved] = useState(false);
   const [lastQueryLabel, setLastQueryLabel] = useState(saved?.lastQueryLabel || '');
-  const [archiveTab, setArchiveTab] = useState<'web' | 'database'>('web');
+  const [archiveTab, setArchiveTab] = useState<'web' | 'database' | 'supabase'>('web');
 
   const lastAutoQueryRef = useRef<string>('');
 
@@ -379,11 +380,11 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 dark:border-zinc-800 pb-3">
+      <div className="flex items-center gap-2 overflow-x-auto border-b border-zinc-200 dark:border-zinc-800 pb-3">
         <button
           type="button"
           onClick={() => setArchiveTab('web')}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             archiveTab === 'web'
               ? 'bg-emerald-900 text-white dark:bg-emerald-600'
               : 'border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -395,7 +396,7 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
         <button
           type="button"
           onClick={() => setArchiveTab('database')}
-          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
             archiveTab === 'database'
               ? 'bg-emerald-900 text-white dark:bg-emerald-600'
               : 'border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -404,9 +405,29 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
           <Database className="w-4 h-4" />
           My Records Database
         </button>
+        <button
+          type="button"
+          onClick={() => setArchiveTab('supabase')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            archiveTab === 'supabase'
+              ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+              : 'border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+          }`}
+        >
+          <Database className="w-4 h-4" />
+          Historical Database (SQL)
+        </button>
       </div>
 
-      {archiveTab === 'database' ? (
+      {archiveTab === 'supabase' ? (
+        <HistoricalRecordsDatabase
+          treeId={treeId}
+          userId={userId}
+          people={people}
+          canEdit={canEdit}
+          onImportedPerson={onImportedPerson}
+        />
+      ) : archiveTab === 'database' ? (
         <OwnArchiveDatabase
           treeId={treeId}
           userId={userId}

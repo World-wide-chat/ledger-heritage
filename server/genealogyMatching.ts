@@ -1,0 +1,422 @@
+import crypto from 'node:crypto';
+
+// Common historical English / European given-name variants & spelling equivalences
+const NAME_EQUIVALENTS: Record<string, string[]> = {
+  william: ['wm', 'will', 'willy', 'willie', 'bill', 'billy', 'liam', 'wilhelm'],
+  john: ['jno', 'jack', 'johnny', 'johan', 'johann', 'jonathan', 'jehan'],
+  james: ['jas', 'jim', 'jimmy', 'jamie', 'jacob', 'jacobus'],
+  robert: ['robt', 'bob', 'bobby', 'rob', 'robbie', 'rupert'],
+  thomas: ['thos', 'tom', 'tommy', 'thom'],
+  charles: ['chas', 'charlie', 'charley', 'carl', 'karl'],
+  george: ['geo', 'georgie', 'jorge', 'georg'],
+  richard: ['rich', 'rick', 'dick', 'ricardo'],
+  henry: ['hy', 'harry', 'hank', 'heinrich', 'henri'],
+  edward: ['ed', 'eddie', 'edwin', 'ned', 'ted', 'eduard'],
+  joseph: ['jos', 'joe', 'joey', 'josef', 'jose'],
+  samuel: ['sam', 'sammy', 'saml'],
+  benjamin: ['ben', 'benj', 'benny'],
+  alexander: ['alex', 'alec', 'sandy', 'xander'],
+  elizabeth: ['eliza', 'liz', 'lizzie', 'betsy', 'betty', 'beth', 'lisa', 'elisabeth', 'libby'],
+  margaret: ['maggie', 'peggy', 'marge', 'margie', 'meg', 'gretchen', 'marguerite'],
+  catherine: ['katherine', 'katharine', 'kate', 'katie', 'cathy', 'kathy', 'kitty', 'catalina'],
+  katherine: ['catherine', 'katharine', 'kate', 'katie', 'cathy', 'kathy', 'kitty'],
+  mary: ['marie', 'maria', 'polly', 'molly', 'mae', 'may', 'mamie'],
+  ann: ['anne', 'anna', 'annie', 'nancy', 'nan'],
+  anne: ['ann', 'anna', 'annie', 'nancy', 'nan'],
+  sarah: ['sally', 'sadie', 'sara'],
+  jane: ['jennie', 'jenny', 'janet', 'jean', 'joan'],
+  rebecca: ['becky', 'becca', 'rebekah'],
+  abigail: ['abby', 'abbie', 'gail'],
+  francis: ['frank', 'frances', 'fanny'],
+  frances: ['fanny', 'fannie', 'fran', 'francis'],
+  dorothy: ['dot', 'dottie', 'dolly', 'dorothea'],
+  eleanor: ['ellen', 'nell', 'nellie', 'nora', 'eleanora'],
+  helen: ['helena', 'ellen', 'nell', 'nellie', 'lena'],
+  susannah: ['susan', 'susie', 'sue', 'sukey'],
+  susan: ['susannah', 'susie', 'sue', 'sukey'],
+  patrick: ['pat', 'paddy', 'patsy'],
+  michael: ['mike', 'mick', 'mickey', 'miguel'],
+  daniel: ['dan', 'danny'],
+  david: ['dave', 'davey'],
+  peter: ['pete', 'pietro', 'pedro'],
+  andrew: ['andy', 'drew', 'andreas'],
+  frederick: ['fred', 'freddie', 'friedrich'],
+  nicholas: ['nick', 'nico', 'nicolas'],
+  christopher: ['chris', 'kit', 'kristopher'],
+  jacob: ['jake', 'jakob', 'james'],
+  stephen: ['steven', 'steve', 'stefan'],
+  steven: ['stephen', 'steve', 'stefan'],
+  philip: ['phillip', 'phil', 'felipe'],
+  phillip: ['philip', 'phil', 'felipe'],
+  mathilda: ['matilda', 'tillie', 'mattie', 'maud'],
+  matilda: ['mathilda', 'tillie', 'mattie', 'maud'],
+  amanda: ['mandy'],
+  caroline: ['carrie', 'carol', 'carolina', 'lina'],
+  charlotte: ['lottie', 'charlie'],
+  emily: ['emma', 'emmie', 'emilia'],
+  hannah: ['anna', 'annie', 'hannah'],
+  harriet: ['hattie', 'henrietta'],
+  julia: ['julie', 'juliet'],
+  laura: ['laurie', 'lora'],
+  lucy: ['lucia', 'lucille'],
+  martha: ['mattie', 'patsy', 'patty'],
+  rachel: ['racheal', 'rachael'],
+  theresa: ['teresa', 'tess', 'tessie', 'tracy'],
+};
+
+export function normalizeText(raw: string | undefined | null): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function soundex(raw: string | undefined | null): string {
+  const cleaned = normalizeText(raw).replace(/[^a-z]/g, '');
+  if (!cleaned) return '';
+  const first = cleaned[0].toUpperCase();
+  const map: Record<string, string> = {
+    b: '1', f: '1', p: '1', v: '1',
+    c: '2', g: '2', j: '2', k: '2', q: '2', s: '2', x: '2', z: '2',
+    d: '3', t: '3',
+    l: '4',
+    m: '5', n: '5',
+    r: '6',
+  };
+  let code = first;
+  let prev = map[cleaned[0]] || '';
+  for (let i = 1; i < cleaned.length && code.length < 4; i++) {
+    const ch = cleaned[i];
+    const digit = map[ch] || '';
+    if (digit && digit !== prev) {
+      code += digit;
+    }
+    prev = digit;
+  }
+  return code.padEnd(4, '0');
+}
+
+export function expandNameVariants(firstName?: string | null, middleName?: string | null, surname?: string | null, maidenName?: string | null): string[] {
+  const out = new Set<string>();
+  const f = normalizeText(firstName);
+  const m = normalizeText(middleName);
+  const s = normalizeText(surname);
+  const mn = normalizeText(maidenName);
+
+  if (f) {
+    out.add(f);
+    for (const v of NAME_EQUIVALENTS[f] || []) out.add(v);
+    // Reverse lookup for nicknames (e.g. "bill" -> "william")
+    for (const [canon, alts] of Object.entries(NAME_EQUIVALENTS)) {
+      if (alts.includes(f)) {
+        out.add(canon);
+        for (const a of alts) out.add(a);
+      }
+    }
+  }
+  if (m) out.add(m);
+  if (s) {
+    out.add(s);
+    // Common surname spelling variants (e.g. Smith/Smyth, Mac/Mc, -son/-sen)
+    if (s.startsWith('mac') && s.length > 4) out.add(`mc${s.slice(3)}`);
+    if (s.startsWith('mc') && s.length > 3) out.add(`mac${s.slice(2)}`);
+    if (s.endsWith('son')) out.add(`${s.slice(0, -3)}sen`);
+    if (s.endsWith('sen')) out.add(`${s.slice(0, -3)}son`);
+    if (s.includes('y')) out.add(s.replace(/y/g, 'i'));
+    if (s.includes('i')) out.add(s.replace(/i/g, 'y'));
+    if (s.endsWith('e') && s.length > 3) out.add(s.slice(0, -1));
+  }
+  if (mn) {
+    out.add(mn);
+    if (mn.startsWith('mac') && mn.length > 4) out.add(`mc${mn.slice(3)}`);
+    if (mn.startsWith('mc') && mn.length > 3) out.add(`mac${mn.slice(2)}`);
+  }
+  return Array.from(out).slice(0, 24);
+}
+
+export function extractYear(raw: string | number | undefined | null): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const n = Math.trunc(raw);
+    return n >= 1000 && n <= 2100 ? n : null;
+  }
+  const m = String(raw).match(/\b(1[0-9]{3}|20[0-9]{2}|2100)\b/);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+export function isLikelyLiving(input: {
+  isLiving?: boolean | null;
+  birthYear?: number | null;
+  birthDate?: string | null;
+  deathYear?: number | null;
+  deathDate?: string | null;
+}): boolean {
+  if (input.isLiving === true) return true;
+  if (input.deathYear || (input.deathDate && input.deathDate.trim().length > 0)) return false;
+  const bYear = input.birthYear ?? extractYear(input.birthDate);
+  const currentYear = new Date().getUTCFullYear();
+  if (bYear !== null && bYear >= currentYear - 110) {
+    return true;
+  }
+  return false;
+}
+
+export function computeRecordDedupeHash(input: {
+  moduleType: string;
+  fullName: string;
+  birthYear?: number | null;
+  eventYear?: number | null;
+  location?: string | null;
+  referenceCode?: string | null;
+}): string {
+  const key = [
+    normalizeText(input.moduleType),
+    normalizeText(input.fullName),
+    input.birthYear ?? '',
+    input.eventYear ?? '',
+    normalizeText(input.location),
+    normalizeText(input.referenceCode),
+  ].join('|');
+  return crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
+}
+
+function tokenOverlapScore(a?: string | null, b?: string | null): number {
+  const ta = new Set(normalizeText(a).split(' ').filter((t) => t.length >= 2));
+  const tb = new Set(normalizeText(b).split(' ').filter((t) => t.length >= 2));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let hits = 0;
+  for (const t of ta) {
+    if (tb.has(t)) hits++;
+  }
+  return hits / Math.min(ta.size, tb.size);
+}
+
+function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  const curr = new Array<number>(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+export interface ProfileQueryInput {
+  id?: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  maidenName?: string;
+  birthDate?: string;
+  deathDate?: string;
+  birthPlace?: string;
+  deathPlace?: string;
+  location?: string;
+}
+
+export interface RecordCandidateRow {
+  id: string;
+  module_type: string;
+  subtype?: string | null;
+  full_name: string;
+  first_name?: string | null;
+  middle_name?: string | null;
+  surname?: string | null;
+  maiden_name?: string | null;
+  name_variants?: string[] | null;
+  surname_soundex?: string | null;
+  first_name_soundex?: string | null;
+  birth_date?: string | null;
+  birth_year?: number | null;
+  birth_place?: string | null;
+  death_date?: string | null;
+  death_year?: number | null;
+  death_place?: string | null;
+  event_date?: string | null;
+  event_year?: number | null;
+  event_location?: string | null;
+  country?: string | null;
+  state_province?: string | null;
+  county?: string | null;
+  source_title?: string | null;
+  source_url?: string | null;
+  reference_code?: string | null;
+  transcript?: string | null;
+  is_living?: boolean;
+  is_private?: boolean;
+}
+
+export interface MatchScoreResult {
+  score: number;
+  confidenceLevel: 'high' | 'moderate' | 'low';
+  evidence: string[];
+}
+
+export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandidateRow): MatchScoreResult {
+  let score = 0;
+  const evidence: string[] = [];
+
+  const pf = normalizeText(profile.firstName);
+  const pm = normalizeText(profile.middleName);
+  const ps = normalizeText(profile.lastName);
+  const pmn = normalizeText(profile.maidenName);
+
+  const rf = normalizeText(record.first_name || record.full_name.split(' ')[0]);
+  const rm = normalizeText(record.middle_name);
+  const rs = normalizeText(record.surname || record.full_name.split(' ').slice(-1)[0]);
+  const rmn = normalizeText(record.maiden_name);
+
+  const pFirstVariants = expandNameVariants(pf, pm, ps, pmn);
+  const rVariants = new Set((record.name_variants || []).map(normalizeText));
+
+  // First name comparison
+  if (pf && rf) {
+    if (pf === rf) {
+      score += 24;
+      evidence.push('Exact given name match');
+    } else if (pFirstVariants.includes(rf) || rVariants.has(pf)) {
+      score += 18;
+      evidence.push(`Historical given name variation (${profile.firstName} ≈ ${record.first_name || rf})`);
+    } else if (soundex(pf) && soundex(pf) === soundex(rf)) {
+      score += 14;
+      evidence.push(`Phonetic given name match (${soundex(pf)})`);
+    } else if (levenshtein(pf, rf) <= 2 && Math.max(pf.length, rf.length) >= 4) {
+      score += 12;
+      evidence.push('Close spelling match on given name');
+    }
+  }
+
+  // Middle name comparison
+  if (pm && rm) {
+    if (pm === rm || pm[0] === rm[0]) {
+      score += pm === rm ? 8 : 4;
+      evidence.push(pm === rm ? 'Exact middle name match' : 'Matching middle initial');
+    }
+  }
+
+  // Surname / Maiden name comparison
+  const pSurnames = [ps, pmn].filter(Boolean);
+  const rSurnames = [rs, rmn].filter(Boolean);
+  let surnameBest = 0;
+  let surnameNote = '';
+  for (const a of pSurnames) {
+    for (const b of rSurnames) {
+      if (a === b && surnameBest < 32) {
+        surnameBest = 32;
+        surnameNote = a === pmn || b === rmn ? 'Exact maiden/surname match' : 'Exact surname match';
+      } else if (soundex(a) && soundex(a) === soundex(b) && surnameBest < 22) {
+        surnameBest = 22;
+        surnameNote = `Phonetic surname match (${soundex(a)})`;
+      } else if (levenshtein(a, b) <= 2 && Math.max(a.length, b.length) >= 4 && surnameBest < 20) {
+        surnameBest = 20;
+        surnameNote = 'Spelling variation match on surname';
+      }
+    }
+  }
+  if (surnameBest > 0) {
+    score += surnameBest;
+    evidence.push(surnameNote);
+  }
+
+  // Birth year comparison
+  const pBirthYear = extractYear(profile.birthDate);
+  const rBirthYear = record.birth_year ?? extractYear(record.birth_date);
+  if (pBirthYear !== null && rBirthYear !== null) {
+    const diff = Math.abs(pBirthYear - rBirthYear);
+    if (diff === 0) {
+      score += 20;
+      evidence.push(`Exact birth year match (${rBirthYear})`);
+    } else if (diff <= 2) {
+      score += 14;
+      evidence.push(`Birth year within ${diff} year${diff === 1 ? '' : 's'} (${rBirthYear})`);
+    } else if (diff <= 5) {
+      score += 7;
+      evidence.push(`Approximate birth year (${rBirthYear})`);
+    }
+  }
+
+  // Death year comparison
+  const pDeathYear = extractYear(profile.deathDate);
+  const rDeathYear = record.death_year ?? extractYear(record.death_date);
+  if (pDeathYear !== null && rDeathYear !== null) {
+    const diff = Math.abs(pDeathYear - rDeathYear);
+    if (diff === 0) {
+      score += 16;
+      evidence.push(`Exact death year match (${rDeathYear})`);
+    } else if (diff <= 2) {
+      score += 10;
+      evidence.push(`Death year within ${diff} year${diff === 1 ? '' : 's'} (${rDeathYear})`);
+    }
+  }
+
+  // Location overlap
+  const pLoc = [profile.birthPlace, profile.deathPlace, profile.location].filter(Boolean).join(' ');
+  const rLoc = [
+    record.birth_place,
+    record.death_place,
+    record.event_location,
+    record.county,
+    record.state_province,
+    record.country,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const locScore = tokenOverlapScore(pLoc, rLoc);
+  if (locScore >= 0.6) {
+    score += 16;
+    evidence.push('Strong geographic location match');
+  } else if (locScore >= 0.3) {
+    score += 9;
+    evidence.push('Partial location match');
+  }
+
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const confidenceLevel: 'high' | 'moderate' | 'low' =
+    clamped >= 72 ? 'high' : clamped >= 45 ? 'moderate' : 'low';
+
+  return { score: clamped, confidenceLevel, evidence };
+}
+
+export function redactLivingRecord<T extends RecordCandidateRow>(record: T, viewerIsAdmin: boolean): T {
+  const living = isLikelyLiving({
+    isLiving: record.is_living,
+    birthYear: record.birth_year,
+    birthDate: record.birth_date,
+    deathYear: record.death_year,
+    deathDate: record.death_date,
+  });
+
+  if (viewerIsAdmin || (!living && !record.is_private)) {
+    return { ...record, is_living: living };
+  }
+
+  return {
+    ...record,
+    full_name: record.is_private ? 'Private Record' : 'Living Individual (Protected)',
+    first_name: null,
+    middle_name: null,
+    surname: null,
+    maiden_name: null,
+    name_variants: [],
+    birth_date: null,
+    birth_year: null,
+    birth_place: null,
+    death_date: null,
+    death_year: null,
+    death_place: null,
+    event_date: null,
+    transcript: null,
+    source_url: null,
+    is_living: living,
+  };
+}

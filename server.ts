@@ -22,6 +22,7 @@ import {
   type FamilySearchUserSummary,
 } from './server/oauthHelpers';
 import { registerFamilySearchDiscoveryRoutes } from './server/familySearchDiscoveryRoutes';
+import { registerSupabaseArchiveRoutes } from './server/supabaseArchiveRoutes';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -4521,6 +4522,8 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     workerMode: options.workerMode,
     sessionCookieBase: fsSessionCookieBase,
   });
+
+  registerSupabaseArchiveRoutes(app);
 
   // FamilySearch OAuth 2.0 logout - enforce strict Origin check on cookie mutation
   app.post('/api/familysearch/auth/logout', (req, res) => {
