@@ -432,7 +432,7 @@ export const FamilySearchConnectCard: React.FC<FamilySearchConnectCardProps> = (
           <p className="text-amber-700/90 dark:text-amber-300/90">
             <strong>Where to find it:</strong> Register an app at the{' '}
             <a
-              href="https://developer.familysearch.org"
+              href="https://developers.familysearch.org"
               target="_blank"
               rel="noreferrer"
               className="underline font-mono hover:text-amber-900 dark:hover:text-amber-100"
