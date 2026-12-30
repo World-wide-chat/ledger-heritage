@@ -26,7 +26,6 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { downloadGedcom } from '../lib/gedcom';
 import { exportTreeToPdf } from '../lib/pdfExport';
 import { exportFamilyBookPdf } from '../lib/familyBookPdf';
-import { FamilySearchConnectCard } from './FamilySearchConnectCard';
 import type {
   Citation,
   FamilyTree,
@@ -252,14 +251,6 @@ export const CollaborateAndExportModal: React.FC<CollaborateAndExportModalProps>
               </div>
               <FileUp className="w-4 h-4 text-emerald-800 dark:text-emerald-400 shrink-0" />
             </button>
-
-            <FamilySearchConnectCard
-              compact
-              firebaseUser={{ uid: userId, displayName: userName }}
-              activeTree={tree}
-              canEditActiveTree={canEdit}
-              onImportedTree={onImportedTree ? (importedTreeId) => onImportedTree(importedTreeId) : undefined}
-            />
           </div>
 
           <hr className="border-zinc-200 dark:border-zinc-800" />

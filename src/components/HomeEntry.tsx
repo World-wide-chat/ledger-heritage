@@ -24,7 +24,6 @@ import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { createEmptyTree, createStarterChronicle } from '../lib/seedStarterTree';
 import { getOnThisDayEvents, getUpcomingEvents } from '../lib/calendarUtils';
-import { FamilySearchConnectCard } from './FamilySearchConnectCard';
 import type { PublicDocPage } from './PublicCompliancePages';
 import type { FamilyTree, Marriage, Person, TreeInvite } from '../types';
 
@@ -425,16 +424,6 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
             Delegated sign-in with TLS encryption and zero plaintext password storage.
           </p>
         </div>
-      </section>
-
-      {/* Front Page FamilySearch Beta Connection */}
-      <section className="space-y-2">
-        <FamilySearchConnectCard
-          firebaseUser={user ? { uid: user.uid, displayName: user.displayName } : null}
-          activeTree={activeTree}
-          canEditActiveTree={canEditActiveTree}
-          onImportedTree={onImportedTree ? (treeId) => onImportedTree(treeId) : undefined}
-        />
       </section>
 
       {/* Front Page PayPal Checkout */}

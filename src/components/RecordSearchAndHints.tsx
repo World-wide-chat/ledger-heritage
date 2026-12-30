@@ -28,7 +28,6 @@ import {
   type SearchCategory,
 } from '../lib/deepSearch';
 import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
-import { FamilySearchConnectCard } from './FamilySearchConnectCard';
 import { MAX_LENGTHS, type FamilyTree, type Person, type WebRecordCandidate } from '../types';
 
 interface RecordSearchAndHintsProps {
@@ -783,14 +782,6 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
           </ul>
         </div>
       )}
-
-      <FamilySearchConnectCard
-        compact
-        firebaseUser={{ uid: userId, displayName: userName }}
-        activeTree={activeTree}
-        canEditActiveTree={canEdit}
-        onImportedTree={onImportedTree ? (importedTreeId) => onImportedTree(importedTreeId) : undefined}
-      />
     </div>
   );
 };

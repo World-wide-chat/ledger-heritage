@@ -11,7 +11,6 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
-import { FamilySearchConnectCard } from './FamilySearchConnectCard';
 import type { FamilyTree } from '../types';
 
 export type PublicDocPage = 'privacy' | 'terms' | 'security' | 'compatibility' | 'support';
@@ -207,13 +206,6 @@ export const PublicCompliancePages: React.FC<PublicCompliancePagesProps> = ({
               <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
                 Heritage Ledger connects directly to FamilySearch&apos;s Beta OAuth 2.0 endpoint (<code className="font-mono text-xs">https://identbeta.familysearch.org/cis-web/oauth2/v3/authorization</code>) with PKCE (<code className="font-mono text-xs">S256</code>) and environment-separated callback URIs. Callback URIs must match verbatim and gracefully handle <code className="font-mono text-xs">error=access_denied</code> cancellations.
               </p>
-
-              <FamilySearchConnectCard
-                firebaseUser={firebaseUser}
-                activeTree={activeTree}
-                canEditActiveTree={canEditActiveTree}
-                onImportedTree={onImportedTree ? (treeId) => onImportedTree(treeId) : undefined}
-              />
 
               <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
