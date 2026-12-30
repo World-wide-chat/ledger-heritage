@@ -16,7 +16,7 @@ const firebaseConfigPath = [
 ].find((p) => fs.existsSync(p));
 const firebaseConfig = firebaseConfigPath
   ? JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'))
-  : { projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '' };
+  : { projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || 'gen-lang-client-0606401110' };
 
 import {
   compareRecordWithProfile,

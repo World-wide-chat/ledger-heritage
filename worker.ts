@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { httpServerHandler } from 'cloudflare:node';
-import { createApp } from './server';
+import { createApp } from './server/createApp';
 
 const apiPort = 8787;
 const app = createApp({ workerMode: true });
