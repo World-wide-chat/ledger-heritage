@@ -8,7 +8,8 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "deploy:cloudflare": "bunx wrangler deploy --no-autoconfig"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
