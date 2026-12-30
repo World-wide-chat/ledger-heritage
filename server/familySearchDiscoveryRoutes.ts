@@ -477,6 +477,23 @@ export function registerFamilySearchDiscoveryRoutes(
     }
   );
 
+  app.get(
+    '/api/familysearch/child-and-parents-relationships/:caprid/notes/:nid',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      const nid = String(req.params['nid'] ?? '').trim();
+      if (!isValidId(caprid) || !isValidId(nid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship or Note ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'GET',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/notes/${encodeURIComponent(nid)}`,
+        errorLabel: `child-and-parents note ${nid}`,
+      });
+    }
+  );
+
   app.delete(
     '/api/familysearch/child-and-parents-relationships/:caprid/notes/:nid',
     async (req, res) => {
