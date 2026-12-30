@@ -20,6 +20,7 @@ import {
   Shield,
   Sparkles,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { collection, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
@@ -49,17 +50,19 @@ import {
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
 import { InternationalGenealogyHub } from './InternationalGenealogyHub';
+import { CommunityContributionCenter } from './CommunityContributionCenter';
 import { MAX_LENGTHS, type Person } from '../types';
 
 interface HistoricalRecordsDatabaseProps {
   treeId: string;
   userId: string;
+  userName?: string;
   people: Person[];
   canEdit: boolean;
   onImportedPerson: (personId: string) => void;
 }
 
-type SubTab = 'search' | 'international' | 'documents' | 'matches' | 'import' | 'admin';
+type SubTab = 'search' | 'international' | 'documents' | 'matches' | 'import' | 'contributions' | 'admin';
 
 const MODULE_OPTIONS: Array<{ id: HistoricalModuleType; label: string }> = [
   { id: 'ancestor', label: 'Historical Ancestors' },
@@ -842,6 +845,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
             { id: 'documents' as SubTab, label: 'Documents & Photos', icon: ImageIcon },
             { id: 'matches' as SubTab, label: 'Tree Matches', icon: Sparkles },
             { id: 'import' as SubTab, label: 'Import (GEDCOM/CSV/JSON)', icon: FileUp },
+            { id: 'contributions' as SubTab, label: 'Contributions & Queue', icon: Users },
             { id: 'admin' as SubTab, label: 'Admin Dashboard', icon: Shield },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1759,6 +1763,16 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 3B: COMMUNITY RECORD CONTRIBUTION CENTER (STEP 8) */}
+      {subTab === 'contributions' && (
+        <CommunityContributionCenter
+          treeId={treeId}
+          userId={userId}
+          userName={userId}
+          canEdit={canEdit}
+        />
       )}
 
       {/* TAB 4: ADMINISTRATOR DASHBOARD (5 Collection Importer Pages) */}

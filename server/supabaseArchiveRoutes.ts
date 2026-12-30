@@ -18,6 +18,7 @@ import {
 import { registerSourceConnectorRoutes } from './sourceConnectorRoutes';
 import { registerMediaArchiveRoutes } from './mediaArchiveRoutes';
 import { registerInternationalRoutes } from './internationalRoutes';
+import { registerCommunityContributionRoutes } from './communityContributionRoutes';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -3024,5 +3025,17 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     cleanStr,
     cleanNullableStr,
     cleanStrArray,
+  });
+
+  // 18. Step 8 Community Record Contribution Center
+  registerCommunityContributionRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    requireAdmin,
+    writeAuditLog,
+    cleanStr,
+    cleanNullableStr,
+    cleanSafeUrl,
   });
 }
