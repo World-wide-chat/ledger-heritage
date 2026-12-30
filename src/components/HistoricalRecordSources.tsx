@@ -618,15 +618,21 @@ export const HistoricalRecordSources: React.FC<HistoricalRecordSourcesProps> = (
                   )}
                   Test Connection
                 </button>
-                <button
-                  type="button"
-                  disabled={!canImport}
-                  onClick={() => openImportLauncher(src)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 cursor-pointer disabled:opacity-40"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  Paginated Import
-                </button>
+                {src.supportsLiveConnector !== false ? (
+                  <button
+                    type="button"
+                    disabled={!canImport}
+                    onClick={() => openImportLauncher(src)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 cursor-pointer disabled:opacity-40"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Paginated Import
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1.5 text-[11px] rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300">
+                    {src.isCustom ? 'Admin Custom Source' : 'Catalog Source'}
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={togglingKey === src.providerKey}

@@ -17,6 +17,14 @@ import {
 } from './genealogyMatching';
 import { registerSourceConnectorRoutes } from './sourceConnectorRoutes';
 import { registerMediaArchiveRoutes } from './mediaArchiveRoutes';
+import { registerInternationalRoutes } from './internationalRoutes';
+import {
+  extractInternationalNameVariants,
+  normalizeInternationalDate,
+  resolveHistoricalLocation,
+  VALID_WORLD_REGION_SET,
+  type WorldRegionId,
+} from './internationalGenealogy';
 
 export type HistoricalModuleType =
   | 'ancestor'
@@ -431,6 +439,14 @@ interface IncomingImportRecord {
   stateProvince?: string;
   county?: string;
   city?: string;
+  worldRegion?: string;
+  originalName?: string;
+  originalLanguage?: string;
+  calendarSystem?: string;
+  originalDateText?: string;
+  historicalJurisdiction?: string;
+  modernCountry?: string;
+  locationVariants?: string[] | string;
   familySummary?: string;
   relatedNames?: string[] | string;
   referenceCode?: string;
@@ -818,6 +834,11 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     const stateProvince = cleanFilterToken(req.query.state, 80);
     const county = cleanFilterToken(req.query.county, 80);
     const city = cleanFilterToken(req.query.city, 80);
+    const worldRegionRaw = cleanStr(req.query.worldRegion, 40) as WorldRegionId;
+    const worldRegion = VALID_WORLD_REGION_SET.has(worldRegionRaw) ? worldRegionRaw : '';
+    const historicalJurisdiction = cleanFilterToken(req.query.historicalJurisdiction, 80);
+    const originalLanguage = cleanFilterToken(req.query.originalLanguage, 50);
+    const calendarSystem = cleanFilterToken(req.query.calendarSystem, 40);
     const parentName = cleanFilterToken(req.query.parentName, 80);
     const spouseName = cleanFilterToken(req.query.spouseName, 80);
     const childName = cleanFilterToken(req.query.childName, 80);
@@ -883,7 +904,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         }
       }
 
-      const executeSearch = async (useV4Cols: boolean, useV3Cols: boolean) => {
+      const executeSearch = async (useV6Cols: boolean, useV4Cols: boolean, useV3Cols: boolean) => {
         let query = supabase
           .from('historical_records')
           .select('*', { count: 'exact' });
@@ -916,11 +937,49 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           query = query.eq('source_provider_key', sourceProviderKey);
         }
 
+        if (worldRegion && useV6Cols) {
+          query = query.eq('world_region', worldRegion);
+        }
+
+        if (originalLanguage && useV6Cols) {
+          query = query.ilike('original_language', `%${originalLanguage}%`);
+        }
+
+        if (calendarSystem && useV6Cols) {
+          query = query.eq('calendar_system', calendarSystem);
+        }
+
+        if (historicalJurisdiction) {
+          if (useV6Cols) {
+            const resolvedH = resolveHistoricalLocation({ historicalJurisdiction });
+            const hOrs = [
+              `historical_jurisdiction.ilike.%${historicalJurisdiction}%`,
+              `event_location.ilike.%${historicalJurisdiction}%`,
+              `country.ilike.%${historicalJurisdiction}%`,
+              `modern_country.ilike.%${historicalJurisdiction}%`,
+            ];
+            if (resolvedH.historicalJurisdiction) {
+              const safeHJ = cleanFilterToken(resolvedH.historicalJurisdiction, 60);
+              if (safeHJ) hOrs.push(`historical_jurisdiction.ilike.%${safeHJ}%`);
+            }
+            for (const lv of resolvedH.locationVariants.slice(0, 4)) {
+              const safeLv = cleanFilterToken(lv, 50);
+              if (safeLv) {
+                hOrs.push(`country.ilike.%${safeLv}%`, `event_location.ilike.%${safeLv}%`);
+              }
+            }
+            query = query.or(hOrs.join(','));
+          } else {
+            query = query.or(`event_location.ilike.%${historicalJurisdiction}%,country.ilike.%${historicalJurisdiction}%`);
+          }
+        }
+
         if (firstName) {
           if (includeVariants) {
             const sx = soundex(firstName);
             const variants = expandNameVariants(firstName).slice(0, 6);
             const ors = [`first_name.ilike.%${firstName}%`, `full_name.ilike.%${firstName}%`];
+            if (useV6Cols) ors.push(`original_name.ilike.%${firstName}%`, `normalized_name.ilike.%${normalizeText(firstName)}%`);
             if (sx) ors.push(`first_name_soundex.eq.${sx}`);
             for (const v of variants) {
               const safeV = cleanFilterToken(v, 40);
@@ -940,6 +999,11 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           if (includeVariants) {
             const sx = soundex(surname);
             const ors = [`surname.ilike.%${surname}%`, `maiden_name.ilike.%${surname}%`, `full_name.ilike.%${surname}%`];
+            if (useV6Cols) {
+              const normSur = normalizeText(surname);
+              ors.push(`original_name.ilike.%${surname}%`);
+              if (normSur) ors.push(`normalized_name.ilike.%${normSur}%`);
+            }
             if (sx) ors.push(`surname_soundex.eq.${sx}`);
             query = query.or(ors.join(','));
           } else {
@@ -957,9 +1021,19 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         }
 
         if (qText) {
-          query = query.or(
-            `full_name.ilike.%${qText}%,event_location.ilike.%${qText}%,source_title.ilike.%${qText}%,reference_code.ilike.%${qText}%,transcript.ilike.%${qText}%`
-          );
+          const qOrs = [
+            `full_name.ilike.%${qText}%`,
+            `event_location.ilike.%${qText}%`,
+            `source_title.ilike.%${qText}%`,
+            `reference_code.ilike.%${qText}%`,
+            `transcript.ilike.%${qText}%`,
+          ];
+          if (useV6Cols) {
+            const normQ = normalizeText(qText);
+            qOrs.push(`original_name.ilike.%${qText}%`, `historical_jurisdiction.ilike.%${qText}%`);
+            if (normQ) qOrs.push(`normalized_name.ilike.%${normQ}%`);
+          }
+          query = query.or(qOrs.join(','));
         }
 
         if (birthPlace) {
@@ -973,6 +1047,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
             `state_province.ilike.%${residence}%`,
           ];
           if (useV4Cols) resOrs.push(`city.ilike.%${residence}%`);
+          if (useV6Cols) resOrs.push(`historical_jurisdiction.ilike.%${residence}%`, `modern_country.ilike.%${residence}%`);
           query = query.or(resOrs.join(','));
         }
         if (location) {
@@ -985,9 +1060,22 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
             `country.ilike.%${location}%`,
           ];
           if (useV4Cols) locOrs.push(`city.ilike.%${location}%`);
+          if (useV6Cols) locOrs.push(`historical_jurisdiction.ilike.%${location}%`, `modern_country.ilike.%${location}%`);
           query = query.or(locOrs.join(','));
         }
-        if (country) query = query.ilike('country', `%${country}%`);
+        if (country) {
+          if (useV6Cols) {
+            const resolvedC = resolveHistoricalLocation({ country });
+            const cOrs = [`country.ilike.%${country}%`, `modern_country.ilike.%${country}%`, `historical_jurisdiction.ilike.%${country}%`];
+            for (const lv of resolvedC.locationVariants.slice(0, 3)) {
+              const safeLv = cleanFilterToken(lv, 45);
+              if (safeLv) cOrs.push(`event_location.ilike.%${safeLv}%`);
+            }
+            query = query.or(cOrs.join(','));
+          } else {
+            query = query.ilike('country', `%${country}%`);
+          }
+        }
         if (stateProvince) query = query.ilike('state_province', `%${stateProvince}%`);
         if (county) query = query.ilike('county', `%${county}%`);
         if (city) {
@@ -1034,11 +1122,14 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         return query.range(offset, offset + pageLimit - 1);
       };
 
-      let result = await executeSearch(true, true);
+      let result = await executeSearch(true, true, true);
       if (result.error && isMissingColumnError(result.error)) {
-        result = await executeSearch(false, true);
+        result = await executeSearch(false, true, true);
         if (result.error && isMissingColumnError(result.error)) {
-          result = await executeSearch(false, false);
+          result = await executeSearch(false, false, true);
+          if (result.error && isMissingColumnError(result.error)) {
+            result = await executeSearch(false, false, false);
+          }
         }
       }
 
@@ -1920,9 +2011,12 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         const birthDate = cleanNullableStr(raw.birthDate, 60);
         const deathDate = cleanNullableStr(raw.deathDate, 60);
         const eventDate = cleanNullableStr(raw.eventDate, 60);
-        const birthYear = extractYear(raw.birthYear ?? birthDate);
-        const deathYear = extractYear(raw.deathYear ?? deathDate);
-        const eventYear = extractYear(raw.eventYear ?? eventDate) ?? birthYear ?? deathYear;
+        const parsedBirth = normalizeInternationalDate(raw.birthYear ?? birthDate, raw.calendarSystem);
+        const parsedDeath = normalizeInternationalDate(raw.deathYear ?? deathDate, raw.calendarSystem);
+        const parsedEvent = normalizeInternationalDate(raw.eventYear ?? eventDate, raw.calendarSystem);
+        const birthYear = parsedBirth.eventYear;
+        const deathYear = parsedDeath.eventYear;
+        const eventYear = parsedEvent.eventYear ?? birthYear ?? deathYear;
         const eventLocation = cleanNullableStr(raw.eventLocation, 200);
         const referenceCode = cleanNullableStr(raw.referenceCode, 140);
         const recSourceUrl = cleanSafeUrl(raw.sourceUrl) ?? sourceUrl;
@@ -1933,6 +2027,29 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           deathYear,
           deathDate,
         });
+
+        const intlNames = extractInternationalNameVariants({
+          fullName: combinedName,
+          originalName: cleanNullableStr(raw.originalName, 180) || combinedName,
+          firstName,
+          middleName,
+          surname,
+          maidenName,
+        });
+        const resolvedLoc = resolveHistoricalLocation({
+          country: cleanNullableStr(raw.country, 100),
+          stateProvince: cleanNullableStr(raw.stateProvince, 100),
+          county: cleanNullableStr(raw.county, 100),
+          city: cleanNullableStr(raw.city, 100),
+          eventLocation,
+          birthPlace: cleanNullableStr(raw.birthPlace, 180),
+          deathPlace: cleanNullableStr(raw.deathPlace, 180),
+          historicalJurisdiction: cleanNullableStr(raw.historicalJurisdiction, 120),
+          modernCountry: cleanNullableStr(raw.modernCountry, 100),
+          worldRegion: cleanNullableStr(raw.worldRegion, 40),
+        });
+        const extraLocVariants = cleanStrArray(raw.locationVariants, 15, 80);
+        const mergedLocVariants = Array.from(new Set([...resolvedLoc.locationVariants, ...extraLocVariants])).slice(0, 20);
 
         const dedupeHash = computeRecordDedupeHash({
           moduleType,
@@ -2031,7 +2148,9 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           middle_name: middleName,
           surname,
           maiden_name: maidenName,
-          name_variants: expandNameVariants(firstName, middleName, surname, maidenName),
+          name_variants: Array.from(
+            new Set([...expandNameVariants(firstName, middleName, surname, maidenName), ...intlNames.variants])
+          ).slice(0, 32),
           surname_soundex: soundex(surname || maidenName),
           first_name_soundex: soundex(firstName),
           birth_date: birthDate,
@@ -2043,10 +2162,21 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           event_date: eventDate,
           event_year: eventYear,
           event_location: eventLocation,
-          country: cleanNullableStr(raw.country, 100),
+          country: cleanNullableStr(raw.country, 100) || resolvedLoc.modernCountry,
           state_province: cleanNullableStr(raw.stateProvince, 100),
           county: cleanNullableStr(raw.county, 100),
           city: cleanNullableStr(raw.city, 100),
+          world_region: resolvedLoc.worldRegion,
+          original_name: intlNames.originalName,
+          original_language: cleanNullableStr(raw.originalLanguage, 60),
+          normalized_name: intlNames.normalizedName,
+          calendar_system: parsedEvent.calendarSystem || 'gregorian',
+          original_date_text: cleanNullableStr(raw.originalDateText, 120) ?? parsedEvent.originalDateText ?? parsedBirth.originalDateText,
+          normalized_year_start: parsedEvent.yearStart ?? parsedBirth.yearStart,
+          normalized_year_end: parsedEvent.yearEnd ?? parsedBirth.yearEnd,
+          historical_jurisdiction: resolvedLoc.historicalJurisdiction,
+          modern_country: resolvedLoc.modernCountry,
+          location_variants: mergedLocVariants,
           family_summary: familySummary,
           related_names: mergedRelated,
           reference_code: referenceCode,
@@ -2062,12 +2192,26 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
 
         let insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
         if (insertRes.error && isMissingColumnError(insertRes.error)) {
-          delete recordPayload.city;
-          delete recordPayload.family_summary;
+          delete recordPayload.world_region;
+          delete recordPayload.original_name;
+          delete recordPayload.original_language;
+          delete recordPayload.normalized_name;
+          delete recordPayload.calendar_system;
+          delete recordPayload.original_date_text;
+          delete recordPayload.normalized_year_start;
+          delete recordPayload.normalized_year_end;
+          delete recordPayload.historical_jurisdiction;
+          delete recordPayload.modern_country;
+          delete recordPayload.location_variants;
           insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
           if (insertRes.error && isMissingColumnError(insertRes.error)) {
-            delete recordPayload.collection_category;
+            delete recordPayload.city;
+            delete recordPayload.family_summary;
             insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
+            if (insertRes.error && isMissingColumnError(insertRes.error)) {
+              delete recordPayload.collection_category;
+              insertRes = await supabase.from('historical_records').insert(recordPayload).select('id').single();
+            }
           }
         }
 
@@ -2866,6 +3010,19 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     cleanNullableStr,
     cleanFilterToken,
     cleanSafeUrl,
+    cleanStrArray,
+  });
+
+  // 17. Step 6 International Genealogy Database (10-Region Catalog, Multi-Calendar, Multilingual, & Admin Custom Sources)
+  registerInternationalRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    requireAdmin,
+    writeAuditLog,
+    isMissingColumnError,
+    cleanStr,
+    cleanNullableStr,
     cleanStrArray,
   });
 }

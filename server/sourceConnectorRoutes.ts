@@ -1406,6 +1406,8 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           baseUrl: def.baseUrl,
           country: String(row?.country || def.country),
           region: String(row?.region || def.region),
+          worldRegion: (row?.world_region as string | null) || null,
+          institutionType: (row?.institution_type as string | null) || null,
           recordCategories: Array.isArray(row?.record_categories) && row.record_categories.length > 0
             ? (row.record_categories as WorldwideSourceCategory[])
             : def.recordCategories,
@@ -1422,9 +1424,55 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           documentationUrl: String(row?.documentation_url || def.documentationUrl),
           supportsPagination: def.supportsPagination,
           supportsBulkDownload: def.supportsBulkDownload,
+          supportsLiveConnector: true,
+          isCustom: false,
           notes: String(row?.notes || def.notes),
         };
       });
+
+      // Append any custom or catalog sources stored in api_integrations not already in CANONICAL_SOURCES
+      for (const [key, row] of dbByKey.entries()) {
+        if (SOURCE_DEF_MAP.has(key)) continue;
+        const authVar = typeof row.auth_env_var === 'string' && row.auth_env_var.trim() ? row.auth_env_var.trim() : null;
+        const hasApiKey = authVar ? Boolean((process.env[authVar] || '').trim()) : true;
+        const enabled = row.enabled !== false;
+        let connectionStatus: 'connected' | 'requires_key' | 'requires_approval' | 'disabled' | 'error' = 'connected';
+        if (!enabled) connectionStatus = 'disabled';
+        else if (authVar && !hasApiKey) connectionStatus = 'requires_key';
+        else if (row.connection_status === 'error') connectionStatus = 'error';
+
+        const dbCount = Number(row.records_imported ?? 0);
+        const liveCount = liveCountByProvider.get(key) ?? 0;
+
+        sources.push({
+          providerKey: key,
+          displayName: String(row.display_name || key),
+          baseUrl: String(row.base_url || ''),
+          country: String(row.country || 'International'),
+          region: String(row.region || 'Global'),
+          worldRegion: (row.world_region as string | null) || null,
+          institutionType: (row.institution_type as string | null) || null,
+          recordCategories: Array.isArray(row.record_categories) && row.record_categories.length > 0
+            ? (row.record_categories as WorldwideSourceCategory[])
+            : ['international_archives'],
+          accessMethod: String(row.access_method || 'open_dataset'),
+          authEnvVar: authVar,
+          hasApiKey,
+          requiresApproval: false,
+          enabled,
+          connectionStatus,
+          lastSyncedAt: (row.last_synced_at as string | null) || null,
+          lastStatus: (row.last_status as string | null) || null,
+          recordsImported: Math.max(dbCount, liveCount),
+          termsAndLicensing: String(row.terms_and_licensing || 'Public / Authorized Archive'),
+          documentationUrl: String(row.documentation_url || row.base_url || ''),
+          supportsPagination: Boolean(row.supports_pagination),
+          supportsBulkDownload: Boolean(row.supports_bulk_download),
+          supportsLiveConnector: false,
+          isCustom: Boolean(row.is_custom),
+          notes: String(row.notes || ''),
+        });
+      }
 
       const activeJobs = (jobsRes.data || []).map((j: Record<string, unknown>) => ({
         ...j,
@@ -1442,15 +1490,73 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
     }
   });
 
-  // 2. Test Live Connection for a Specific Historical Source
+  // 2. Test Live Connection for a Specific Historical Source (supports built-in & custom catalog sources)
   app.post('/api/historical-db/sources/:providerKey/test', async (req: Request, res: Response) => {
     const ctx = await deps.requireAdmin(req, res);
     if (!ctx) return;
     const { supabase } = ctx;
 
-    const providerKey = deps.cleanStr(req.params.providerKey, 50);
+    const providerKey = deps.cleanStr(req.params.providerKey, 60);
     const def = SOURCE_DEF_MAP.get(providerKey);
-    if (!def) return res.status(404).json({ error: 'Unknown historical archive source.' });
+
+    if (!def) {
+      const { data: row } = await supabase
+        .from('api_integrations')
+        .select('*')
+        .eq('provider_key', providerKey)
+        .maybeSingle();
+      if (!row) return res.status(404).json({ error: 'Unknown historical archive source.' });
+
+      const authVar = typeof row.auth_env_var === 'string' && row.auth_env_var.trim() ? row.auth_env_var.trim() : null;
+      if (authVar && !(process.env[authVar] || '').trim()) {
+        return res.json({
+          ok: false,
+          connected: false,
+          connectionStatus: 'requires_key',
+          requiresSecret: authVar,
+          message: `${row.display_name} requires server secret ${authVar} in Settings > Secrets.`,
+        });
+      }
+
+      const targetUrl = deps.cleanSafeUrl(row.base_url);
+      if (!targetUrl) {
+        return res.status(400).json({ ok: false, connected: false, message: 'Source has an invalid URL.' });
+      }
+      const parsed = new URL(targetUrl);
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol !== 'https:' || host === 'localhost' || net.isIP(host) !== 0 || BLOCKED_PROPRIETARY_DOMAINS.some((b) => host === b || host.endsWith(`.${b}`))) {
+        return res.status(400).json({ ok: false, connected: false, message: 'Source endpoint violates security policy.' });
+      }
+
+      const startedAt = Date.now();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        let probe = await fetch(parsed.toString(), { method: 'HEAD', headers: ARCHIVE_HEADERS, signal: ctrl.signal });
+        if (probe.status === 405 || probe.status === 403) {
+          probe = await fetch(parsed.toString(), { method: 'GET', headers: ARCHIVE_HEADERS, signal: ctrl.signal });
+        }
+        const latencyMs = Date.now() - startedAt;
+        const ok = probe.status < 400;
+        const msg = ok
+          ? `HTTPS endpoint reachable (HTTP ${probe.status} in ${latencyMs}ms).`
+          : `Endpoint returned HTTP ${probe.status}.`;
+        await supabase
+          .from('api_integrations')
+          .update({ connection_status: ok ? 'ready' : 'error', last_status: msg.slice(0, 140) })
+          .eq('provider_key', providerKey);
+        return res.json({ ok, connected: ok, connectionStatus: ok ? 'connected' : 'error', latencyMs, message: msg });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Endpoint probe failed.';
+        await supabase
+          .from('api_integrations')
+          .update({ connection_status: 'error', last_status: `Probe failed: ${msg.slice(0, 120)}` })
+          .eq('provider_key', providerKey);
+        return res.json({ ok: false, connected: false, connectionStatus: 'error', latencyMs: Date.now() - startedAt, message: msg });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
 
     const apiKey = def.authEnvVar ? (process.env[def.authEnvVar] || '').trim() : '';
     if (def.authEnvVar && !apiKey) {

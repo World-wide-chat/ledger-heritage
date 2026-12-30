@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   FileUp,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -27,9 +28,12 @@ import { isSafeHttpUrl, normalizeUrl, safeStr } from '../lib/deepSearch';
 import { parseTreeFile } from '../lib/treeImport';
 import {
   apiFetchJson,
+  calendarSystemLabel,
   COLLECTION_CATEGORIES,
   collectionCategoryLabel,
   moduleLabel,
+  WORLD_REGIONS_META,
+  worldRegionLabel,
   type AdminOverviewData,
   type ArchiveRepository,
   type CollectionCategory,
@@ -40,9 +44,11 @@ import {
   type HistoricalModuleType,
   type ProfileMatchGroup,
   type RecordComparisonResult,
+  type WorldRegionId,
 } from '../lib/historicalDbClient';
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
+import { InternationalGenealogyHub } from './InternationalGenealogyHub';
 import { MAX_LENGTHS, type Person } from '../types';
 
 interface HistoricalRecordsDatabaseProps {
@@ -53,7 +59,7 @@ interface HistoricalRecordsDatabaseProps {
   onImportedPerson: (personId: string) => void;
 }
 
-type SubTab = 'search' | 'documents' | 'matches' | 'import' | 'admin';
+type SubTab = 'search' | 'international' | 'documents' | 'matches' | 'import' | 'admin';
 
 const MODULE_OPTIONS: Array<{ id: HistoricalModuleType; label: string }> = [
   { id: 'ancestor', label: 'Historical Ancestors' },
@@ -165,6 +171,8 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   const [county, setCounty] = useState('');
   const [stateProvince, setStateProvince] = useState('');
   const [country, setCountry] = useState('');
+  const [worldRegionFilter, setWorldRegionFilter] = useState<'all' | WorldRegionId>('all');
+  const [historicalJurisdiction, setHistoricalJurisdiction] = useState('');
   const [parentName, setParentName] = useState('');
   const [spouseName, setSpouseName] = useState('');
   const [childName, setChildName] = useState('');
@@ -281,6 +289,10 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     e?: React.FormEvent,
     opts?: {
       overrideModule?: 'all' | HistoricalModuleType;
+      overrideWorldRegion?: 'all' | WorldRegionId;
+      overrideCountry?: string;
+      overrideHistoricalJurisdiction?: string;
+      overrideEventKeyword?: string;
       page?: number;
       overrideSort?: 'newest' | 'oldest_event' | 'newest_event' | 'name_asc' | 'name_desc';
       overrideMediaOnly?: boolean;
@@ -289,6 +301,11 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     if (e) e.preventDefault();
     if (!status?.configured || !status.schemaReady) return;
     const mod = opts?.overrideModule ?? moduleFilter;
+    const nextWorldRegion = opts?.overrideWorldRegion ?? worldRegionFilter;
+    const nextCountry = opts?.overrideCountry !== undefined ? opts.overrideCountry : country;
+    const nextHistJurisdiction =
+      opts?.overrideHistoricalJurisdiction !== undefined ? opts.overrideHistoricalJurisdiction : historicalJurisdiction;
+    const nextEventKeyword = opts?.overrideEventKeyword !== undefined ? opts.overrideEventKeyword : eventKeyword;
     const nextPage = opts?.page ?? 1;
     const nextSort = opts?.overrideSort ?? sortBy;
     const nextMediaOnly = opts?.overrideMediaOnly ?? hasMediaOnly;
@@ -313,11 +330,13 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       if (city.trim()) params.set('city', city.trim());
       if (county.trim()) params.set('county', county.trim());
       if (stateProvince.trim()) params.set('state', stateProvince.trim());
-      if (country.trim()) params.set('country', country.trim());
+      if (nextCountry.trim()) params.set('country', nextCountry.trim());
+      if (nextWorldRegion !== 'all') params.set('worldRegion', nextWorldRegion);
+      if (nextHistJurisdiction.trim()) params.set('historicalJurisdiction', nextHistJurisdiction.trim());
       if (parentName.trim()) params.set('parentName', parentName.trim());
       if (spouseName.trim()) params.set('spouseName', spouseName.trim());
       if (childName.trim()) params.set('childName', childName.trim());
-      if (eventKeyword.trim()) params.set('eventKeyword', eventKeyword.trim());
+      if (nextEventKeyword.trim()) params.set('eventKeyword', nextEventKeyword.trim());
       if (mod !== 'all') params.set('moduleType', mod);
       if (categoryFilter !== 'all') params.set('collectionCategory', categoryFilter);
       if (sourceFilter !== 'all') params.set('sourceProviderKey', sourceFilter);
@@ -360,6 +379,8 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     setCounty('');
     setStateProvince('');
     setCountry('');
+    setWorldRegionFilter('all');
+    setHistoricalJurisdiction('');
     setParentName('');
     setSpouseName('');
     setChildName('');
@@ -817,6 +838,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
           {[
             { id: 'search' as SubTab, label: 'Search & 12 Modules', icon: Search },
+            { id: 'international' as SubTab, label: 'International & Regions', icon: Globe },
             { id: 'documents' as SubTab, label: 'Documents & Photos', icon: ImageIcon },
             { id: 'matches' as SubTab, label: 'Tree Matches', icon: Sparkles },
             { id: 'import' as SubTab, label: 'Import (GEDCOM/CSV/JSON)', icon: FileUp },
@@ -858,13 +880,13 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
               <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
               <strong>Settings &gt; Secrets</strong> (never in browser code). Then run migrations{' '}
-              <code className="font-mono">001</code>–<code className="font-mono">005_historical_documents_archive.sql</code>{' '}
+              <code className="font-mono">001</code>–<code className="font-mono">006_international_genealogy.sql</code>{' '}
               in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
             </p>
           ) : (
             <p className="text-xs leading-relaxed">
               Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute migrations{' '}
-              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">005_historical_documents_archive.sql</code>, then click <strong>Refresh</strong> above.
+              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">006_international_genealogy.sql</code>, then click <strong>Refresh</strong> above.
             </p>
           )}
         </div>
@@ -1080,8 +1102,27 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                   type="text"
                   value={country}
                   onChange={(e) => setCountry(e.target.value)}
-                  placeholder="Country"
+                  placeholder="Modern / recorded country"
                   className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                />
+                <select
+                  value={worldRegionFilter}
+                  onChange={(e) => setWorldRegionFilter(e.target.value as 'all' | WorldRegionId)}
+                  className="px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  <option value="all">All 10 world regions</option>
+                  {WORLD_REGIONS_META.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={historicalJurisdiction}
+                  onChange={(e) => setHistoricalJurisdiction(e.target.value)}
+                  placeholder="Historical empire / border (e.g. Prussia, Galicia)"
+                  className="sm:col-span-2 px-3 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
                 />
               </div>
             </div>
@@ -1318,12 +1359,29 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                                 onClick={() => void openRecordDetail(rec)}
                                 className="text-left text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100 hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer block"
                               >
-                                {rec.full_name}
+                                {rec.original_name && rec.original_name !== rec.full_name
+                                  ? `${rec.original_name} (${rec.full_name})`
+                                  : rec.full_name}
                               </button>
 
                               <p className="text-xs font-mono tabular-nums text-zinc-600 dark:text-zinc-400">
                                 {[...dateParts, placeSummary].filter(Boolean).join(' · ') || 'No date or location indexed'}
                               </p>
+
+                              {(rec.historical_jurisdiction || rec.original_language || (rec.calendar_system && rec.calendar_system !== 'gregorian')) && (
+                                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                  {[
+                                    rec.world_region ? worldRegionLabel(rec.world_region) : null,
+                                    rec.historical_jurisdiction ? `Border: ${rec.historical_jurisdiction}` : null,
+                                    rec.original_language ? `Language: ${rec.original_language}` : null,
+                                    rec.calendar_system && rec.calendar_system !== 'gregorian'
+                                      ? `${calendarSystemLabel(rec.calendar_system)}${rec.original_date_text ? ` (${rec.original_date_text})` : ''}`
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              )}
 
                               {(rec.source_title || rec.collection_title || rec.repository_name) && (
                                 <p className="text-xs text-zinc-600 dark:text-zinc-400 truncate">
@@ -1426,7 +1484,34 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       )}
 
-      {/* TAB 1B: HISTORICAL DOCUMENTS & PHOTOGRAPHS ARCHIVE */}
+      {/* TAB 1B: INTERNATIONAL REGIONS & GLOBAL ARCHIVE CATALOG */}
+      {subTab === 'international' && (
+        <InternationalGenealogyHub
+          isAdmin={Boolean(status?.isAdmin)}
+          configured={Boolean(status?.configured)}
+          schemaReady={Boolean(status?.schemaReady)}
+          onSearchCountryOrRegion={(opts) => {
+            if (opts.worldRegion) setWorldRegionFilter(opts.worldRegion);
+            if (opts.country !== undefined) setCountry(opts.country);
+            if (opts.historicalJurisdiction !== undefined) setHistoricalJurisdiction(opts.historicalJurisdiction);
+            if (opts.q !== undefined) setEventKeyword(opts.q);
+            setSubTab('search');
+            if (status?.configured && status.schemaReady) {
+              void runSearch(undefined, {
+                overrideWorldRegion: opts.worldRegion || 'all',
+                overrideCountry: opts.country,
+                overrideHistoricalJurisdiction: opts.historicalJurisdiction,
+                overrideEventKeyword: opts.q,
+                page: 1,
+              });
+            }
+          }}
+          onBannerError={setBannerError}
+          onBannerNotice={setBannerNotice}
+        />
+      )}
+
+      {/* TAB 1C: HISTORICAL DOCUMENTS & PHOTOGRAPHS ARCHIVE */}
       {subTab === 'documents' && (
         <HistoricalDocumentsArchive
           treeId={treeId}
@@ -1805,6 +1890,35 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                     <div>
                       <span className="text-zinc-500">Archive Reference ID:</span>{' '}
                       <span className="text-zinc-900 dark:text-zinc-100 font-mono">{detailData.record.reference_code}</span>
+                    </div>
+                  )}
+                  {(detailData.record.original_name || detailData.record.original_language || detailData.record.world_region) && (
+                    <div>
+                      <span className="text-zinc-500">Region & Script:</span>{' '}
+                      <span className="text-zinc-900 dark:text-zinc-100">
+                        {[
+                          detailData.record.world_region ? worldRegionLabel(detailData.record.world_region) : null,
+                          detailData.record.original_name ? `Original: ${detailData.record.original_name}` : null,
+                          detailData.record.original_language ? `Language: ${detailData.record.original_language}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  {(detailData.record.historical_jurisdiction || detailData.record.original_date_text || (detailData.record.calendar_system && detailData.record.calendar_system !== 'gregorian')) && (
+                    <div>
+                      <span className="text-zinc-500">Historical Border / Calendar:</span>{' '}
+                      <span className="text-zinc-900 dark:text-zinc-100">
+                        {[
+                          detailData.record.historical_jurisdiction ? `Border: ${detailData.record.historical_jurisdiction}` : null,
+                          detailData.record.modern_country ? `Modern: ${detailData.record.modern_country}` : null,
+                          detailData.record.calendar_system ? calendarSystemLabel(detailData.record.calendar_system) : null,
+                          detailData.record.original_date_text ? `Recorded date: ${detailData.record.original_date_text}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
                     </div>
                   )}
                   {(detailData.record.related_names?.length ?? 0) > 0 && (

@@ -1,4 +1,9 @@
 import crypto from 'node:crypto';
+import {
+  extractInternationalNameVariants,
+  normalizeInternationalDate,
+  normalizeInternationalText,
+} from './internationalGenealogy';
 
 // Common historical English / European given-name variants & spelling equivalences
 const NAME_EQUIVALENTS: Record<string, string[]> = {
@@ -65,13 +70,7 @@ const NAME_EQUIVALENTS: Record<string, string[]> = {
 };
 
 export function normalizeText(raw: string | undefined | null): string {
-  return String(raw || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeInternationalText(raw);
 }
 
 export function soundex(raw: string | undefined | null): string {
@@ -134,17 +133,21 @@ export function expandNameVariants(firstName?: string | null, middleName?: strin
     if (mn.startsWith('mac') && mn.length > 4) out.add(`mc${mn.slice(3)}`);
     if (mn.startsWith('mc') && mn.length > 3) out.add(`mac${mn.slice(2)}`);
   }
-  return Array.from(out).slice(0, 24);
+  const intl = extractInternationalNameVariants({
+    firstName,
+    middleName,
+    surname,
+    maidenName,
+  });
+  for (const v of intl.variants) {
+    const nv = normalizeText(v);
+    if (nv) out.add(nv);
+  }
+  return Array.from(out).slice(0, 32);
 }
 
 export function extractYear(raw: string | number | undefined | null): number | null {
-  if (raw === null || raw === undefined || raw === '') return null;
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    const n = Math.trunc(raw);
-    return n >= 1000 && n <= 2100 ? n : null;
-  }
-  const m = String(raw).match(/\b(1[0-9]{3}|20[0-9]{2}|2100)\b/);
-  return m ? parseInt(m[1], 10) : null;
+  return normalizeInternationalDate(raw).eventYear;
 }
 
 export function isLikelyLiving(input: {
@@ -253,6 +256,17 @@ export interface RecordCandidateRow {
   state_province?: string | null;
   county?: string | null;
   city?: string | null;
+  world_region?: string | null;
+  original_name?: string | null;
+  original_language?: string | null;
+  normalized_name?: string | null;
+  calendar_system?: string | null;
+  original_date_text?: string | null;
+  normalized_year_start?: number | null;
+  normalized_year_end?: number | null;
+  historical_jurisdiction?: string | null;
+  modern_country?: string | null;
+  location_variants?: string[] | null;
   collection_id?: string | null;
   repository_id?: string | null;
   created_at?: string | null;

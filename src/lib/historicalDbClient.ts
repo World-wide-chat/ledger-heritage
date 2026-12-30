@@ -107,6 +107,17 @@ export interface HistoricalDbRecord {
   state_province?: string | null;
   county?: string | null;
   city?: string | null;
+  world_region?: WorldRegionId | string | null;
+  original_name?: string | null;
+  original_language?: string | null;
+  normalized_name?: string | null;
+  calendar_system?: CalendarSystemId | string | null;
+  original_date_text?: string | null;
+  normalized_year_start?: number | null;
+  normalized_year_end?: number | null;
+  historical_jurisdiction?: string | null;
+  modern_country?: string | null;
+  location_variants?: string[];
   family_summary?: string | null;
   related_names?: string[];
   reference_code?: string | null;
@@ -365,6 +376,10 @@ export interface SourceConnectorEntry {
   documentationUrl: string;
   supportsPagination: boolean;
   supportsBulkDownload: boolean;
+  supportsLiveConnector?: boolean;
+  isCustom?: boolean;
+  worldRegion?: string | null;
+  institutionType?: string | null;
   notes: string;
 }
 
@@ -513,6 +528,144 @@ export async function apiFetchJson<T>(url: string, init: RequestInit = {}): Prom
     throw new Error(typeof data.error === 'string' ? data.error : `Request failed (HTTP ${res.status}).`);
   }
   return data as T;
+}
+
+export type WorldRegionId =
+  | 'us_territories'
+  | 'canada'
+  | 'uk_ireland'
+  | 'europe'
+  | 'africa'
+  | 'caribbean'
+  | 'central_south_america'
+  | 'asia'
+  | 'middle_east'
+  | 'australia_new_zealand';
+
+export type InstitutionType =
+  | 'national_archive'
+  | 'government_archive'
+  | 'public_library'
+  | 'historical_society'
+  | 'open_collection';
+
+export type CalendarSystemId =
+  | 'gregorian'
+  | 'julian_os'
+  | 'french_republican'
+  | 'hebrew'
+  | 'islamic_hijri'
+  | 'japanese_era'
+  | 'lunar_other';
+
+export const WORLD_REGIONS_META: Array<{ id: WorldRegionId; label: string; shortLabel: string }> = [
+  { id: 'us_territories', label: 'United States and territories', shortLabel: 'United States' },
+  { id: 'canada', label: 'Canada', shortLabel: 'Canada' },
+  { id: 'uk_ireland', label: 'United Kingdom and Ireland', shortLabel: 'UK & Ireland' },
+  { id: 'europe', label: 'Europe', shortLabel: 'Europe' },
+  { id: 'africa', label: 'Africa', shortLabel: 'Africa' },
+  { id: 'caribbean', label: 'Caribbean', shortLabel: 'Caribbean' },
+  { id: 'central_south_america', label: 'Central and South America', shortLabel: 'Central & South America' },
+  { id: 'asia', label: 'Asia', shortLabel: 'Asia' },
+  { id: 'middle_east', label: 'Middle East', shortLabel: 'Middle East' },
+  { id: 'australia_new_zealand', label: 'Australia and New Zealand', shortLabel: 'Australia & NZ' },
+];
+
+export const INSTITUTION_TYPE_OPTIONS: Array<{ id: InstitutionType; label: string }> = [
+  { id: 'national_archive', label: 'National Archive' },
+  { id: 'government_archive', label: 'Government Archive' },
+  { id: 'public_library', label: 'Public Library' },
+  { id: 'historical_society', label: 'Historical Society' },
+  { id: 'open_collection', label: 'Authorized Open Collection' },
+];
+
+export const CALENDAR_SYSTEM_OPTIONS: Array<{ id: CalendarSystemId; label: string }> = [
+  { id: 'gregorian', label: 'Gregorian (Standard)' },
+  { id: 'julian_os', label: 'Julian / Old Style (Double-Dating)' },
+  { id: 'french_republican', label: 'French Republican (An I–XIV)' },
+  { id: 'hebrew', label: 'Hebrew Calendar (AM)' },
+  { id: 'islamic_hijri', label: 'Islamic Hijri (AH)' },
+  { id: 'japanese_era', label: 'Japanese Imperial Era (Meiji–Reiwa)' },
+  { id: 'lunar_other', label: 'Traditional / Lunar Calendar' },
+];
+
+export function worldRegionLabel(id?: string | null): string {
+  if (!id) return 'International';
+  return WORLD_REGIONS_META.find((r) => r.id === id)?.label || id;
+}
+
+export function institutionTypeLabel(id?: string | null): string {
+  if (!id) return 'Open Collection';
+  return INSTITUTION_TYPE_OPTIONS.find((t) => t.id === id)?.label || id;
+}
+
+export function calendarSystemLabel(id?: string | null): string {
+  if (!id) return 'Gregorian';
+  return CALENDAR_SYSTEM_OPTIONS.find((c) => c.id === id)?.label || id;
+}
+
+export interface CountryCoverageEntry {
+  name: string;
+  actualRecordCount: number;
+  covered: boolean;
+}
+
+export interface WorldRegionOverview {
+  id: WorldRegionId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  countries: CountryCoverageEntry[];
+  historicalTerritories: string[];
+  languages: string[];
+  calendars: CalendarSystemId[];
+  actualRecordCount: number;
+  covered: boolean;
+  coveredCountriesCount: number;
+  catalogSourceCount: number;
+}
+
+export interface InternationalCatalogEntry {
+  providerKey: string;
+  displayName: string;
+  baseUrl: string;
+  documentationUrl: string;
+  country: string;
+  regionLabel: string;
+  worldRegion: WorldRegionId;
+  institutionType: InstitutionType;
+  recordCategories: string[];
+  accessMethod: string;
+  authEnvVar: string | null;
+  hasApiKey: boolean;
+  enabled: boolean;
+  connectionStatus: string;
+  lastSyncedAt: string | null;
+  lastStatus: string | null;
+  recordsImported: number;
+  termsAndLicensing: string;
+  supportsPagination: boolean;
+  supportsBulkDownload: boolean;
+  supportsLiveConnector: boolean;
+  languages: string[];
+  historicalTerritories: string[];
+  calendarSystems: string[];
+  isCustom: boolean;
+  connectionNotes: string | null;
+  notes: string;
+}
+
+export interface InternationalOverviewData {
+  configured: boolean;
+  schemaReady: boolean;
+  totalIndexedRecords: number;
+  regions: WorldRegionOverview[];
+  institutionTypes: Array<{ id: InstitutionType; label: string }>;
+  catalog: InternationalCatalogEntry[];
+  additionalImportedCountries: Array<{ country: string; actualRecordCount: number }>;
+  observedJurisdictions: Array<{ name: string; count: number }>;
+  observedLanguages: Array<{ name: string; count: number }>;
+  observedCalendars: Array<{ name: string; count: number }>;
 }
 
 export function moduleLabel(id: string): string {
