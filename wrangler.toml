@@ -10,3 +10,5 @@ compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
+
+[previews]
