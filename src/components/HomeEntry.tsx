@@ -25,6 +25,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { createEmptyTree, createStarterChronicle } from '../lib/seedStarterTree';
 import { getOnThisDayEvents, getUpcomingEvents } from '../lib/calendarUtils';
 import type { PublicDocPage } from './PublicCompliancePages';
+import type { PublicDiscoveryRoute } from './PublicGenealogyDiscovery';
 import type { FamilyTree, Marriage, Person, TreeInvite } from '../types';
 
 interface HomeEntryProps {
@@ -46,6 +47,7 @@ interface HomeEntryProps {
   onOpenArchiveSearch: (queryText: string) => void;
   onOpenCalendar?: () => void;
   onOpenDocPage?: (page: PublicDocPage) => void;
+  onOpenPublicDiscovery?: (route?: PublicDiscoveryRoute) => void;
 }
 
 export const HomeEntry: React.FC<HomeEntryProps> = ({
@@ -67,6 +69,7 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
   onOpenArchiveSearch,
   onOpenCalendar,
   onOpenDocPage,
+  onOpenPublicDiscovery,
 }) => {
   const [homeSearch, setHomeSearch] = useState('');
   const [newTreeTitle, setNewTreeTitle] = useState('');
@@ -883,6 +886,21 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
 
           {onOpenDocPage && (
             <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {onOpenPublicDiscovery && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPublicDiscovery({ view: 'landing' })}
+                  className="sm:col-span-2 p-3.5 rounded-lg border border-emerald-800/30 bg-emerald-50/60 dark:border-emerald-500/40 dark:bg-emerald-950/25 text-left hover:border-emerald-800 dark:hover:border-emerald-400 transition-colors cursor-pointer"
+                >
+                  <p className="font-semibold text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-emerald-800 dark:text-emerald-400" />
+                    Public Historical Record Collections
+                  </p>
+                  <p className="text-emerald-900/80 dark:text-emerald-300/80 mt-0.5">
+                    Browse approved collections, country directories &amp; categories without signing in
+                  </p>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onOpenDocPage('compatibility')}
@@ -918,6 +936,25 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
             </div>
           )}
         </div>
+        {onOpenPublicDiscovery && (
+          <div className="mt-6 pt-5 border-t border-zinc-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
+            <div className="flex flex-wrap items-center gap-4">
+              <button type="button" onClick={() => onOpenPublicDiscovery({ view: 'collections' })} className="hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer">
+                Collections Directory
+              </button>
+              <button type="button" onClick={() => onOpenPublicDiscovery({ view: 'countries' })} className="hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer">
+                Countries &amp; Regions
+              </button>
+              <button type="button" onClick={() => onOpenPublicDiscovery({ view: 'categories' })} className="hover:text-emerald-800 dark:hover:text-emerald-400 cursor-pointer">
+                Record Categories
+              </button>
+            </div>
+            <div className="flex items-center gap-4">
+              <a href="/sitemap.xml" className="hover:text-zinc-800 dark:hover:text-zinc-200">Sitemap</a>
+              <a href="/robots.txt" className="hover:text-zinc-800 dark:hover:text-zinc-200">Robots Policy</a>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

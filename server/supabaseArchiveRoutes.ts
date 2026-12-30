@@ -36,6 +36,7 @@ import { registerMediaArchiveRoutes } from './mediaArchiveRoutes.ts';
 import { registerInternationalRoutes } from './internationalRoutes.ts';
 import { registerCommunityContributionRoutes } from './communityContributionRoutes.ts';
 import { registerMasterAdminRoutes } from './masterAdminRoutes.ts';
+import { registerPublicDiscoveryRoutes } from './publicDiscoveryRoutes.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -3184,5 +3185,12 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     cleanStr,
     cleanNullableStr,
     cleanSafeUrl,
+  });
+
+  // 20. Step 10 Public Genealogy Discovery (public pages, sitemap.xml, robots.txt)
+  registerPublicDiscoveryRoutes(app, {
+    getSupabaseClient,
+    isUuid,
+    cleanStr,
   });
 }

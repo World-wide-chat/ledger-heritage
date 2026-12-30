@@ -55,6 +55,12 @@ import { ParentSuggestionsModal } from './components/ParentSuggestionsModal';
 import { ActivityFeedModal } from './components/ActivityFeedModal';
 import { DeepSearchModal } from './components/DeepSearchModal';
 import { PublicCompliancePages, type PublicDocPage } from './components/PublicCompliancePages';
+import {
+  PublicGenealogyDiscovery,
+  parsePublicDiscoveryPath,
+  type PublicDiscoveryRoute,
+} from './components/PublicGenealogyDiscovery';
+import { applyPageSeo } from './lib/seo';
 import type { DeepSearchPreset, SearchCategory } from './lib/deepSearch';
 import {
   loadLocalWorkspace,
@@ -206,18 +212,102 @@ function AppShell() {
     }
   };
 
+  const [discoveryRoute, setDiscoveryRoute] = useState<PublicDiscoveryRoute | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return parsePublicDiscoveryPath(window.location.pathname);
+  });
+
+  const navigateDiscovery = (next: PublicDiscoveryRoute) => {
+    setPublicPage(null);
+    setDiscoveryRoute(next);
+    const nextPath =
+      next.view === 'landing'
+        ? '/discover'
+        : next.view === 'collections'
+          ? '/discover/collections'
+          : next.view === 'collection_detail'
+            ? `/discover/collections/${encodeURIComponent(next.id || '')}`
+            : next.view === 'countries'
+              ? '/discover/countries'
+              : next.view === 'region_detail'
+                ? `/discover/regions/${encodeURIComponent(next.id || '')}`
+                : next.view === 'categories'
+                  ? '/discover/categories'
+                  : next.view === 'category_detail'
+                    ? `/discover/categories/${encodeURIComponent(next.id || '')}`
+                    : `/discover/records/${encodeURIComponent(next.id || '')}`;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const exitDiscoveryToHome = () => {
+    setDiscoveryRoute(null);
+    if (window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/');
+    }
+    setSection('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   useEffect(() => {
     const onHashChange = () => {
       const h = window.location.hash.replace(/^#\/?/, '').toLowerCase();
       if (h === 'privacy' || h === 'terms' || h === 'security' || h === 'compatibility' || h === 'support') {
         setPublicPage(h);
+        setDiscoveryRoute(null);
       } else {
         setPublicPage(null);
       }
     };
+    const onPopState = () => {
+      const parsed = parsePublicDiscoveryPath(window.location.pathname);
+      setDiscoveryRoute(parsed);
+    };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('popstate', onPopState);
+    };
   }, []);
+
+  // Automatically enforce noindex,nofollow on all private member/tree/admin workspace sections
+  useEffect(() => {
+    if (discoveryRoute) return; // PublicGenealogyDiscovery manages its own per-page SEO metadata
+    if (publicPage) {
+      const labels: Record<PublicDocPage, string> = {
+        privacy: 'Privacy Policy',
+        terms: 'Terms of Service',
+        security: 'Security & OAuth Architecture',
+        compatibility: 'FamilySearch Compatibility & API Readiness',
+        support: 'Support & Partner Inquiries',
+      };
+      applyPageSeo({
+        title: `${labels[publicPage]} — Heritage Ledger`,
+        description: `${labels[publicPage]} for Heritage Ledger family history and public archival discovery.`,
+        canonicalPath: `/#/${publicPage}`,
+        indexable: true,
+      });
+      return;
+    }
+    if (section === 'home') {
+      applyPageSeo({
+        title: 'Heritage Ledger — Family History & Archival Research',
+        description:
+          'Preserve multi-generational family trees, explore public historical record collections, and keep verified citations with privacy-first living-person protection.',
+        canonicalPath: '/',
+        indexable: true,
+      });
+    } else {
+      applyPageSeo({
+        title: 'Workspace — Heritage Ledger',
+        description: 'Private family history workspace.',
+        indexable: false,
+      });
+    }
+  }, [discoveryRoute, publicPage, section]);
 
   // Undo / Redo history & toast state
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
@@ -1247,7 +1337,21 @@ function AppShell() {
           </div>
         )}
 
-        {publicPage ? (
+        {discoveryRoute ? (
+          <PublicGenealogyDiscovery
+            route={discoveryRoute}
+            onNavigate={navigateDiscovery}
+            onBackHome={exitDiscoveryToHome}
+            isSignedIn={Boolean(firebaseUser)}
+            onOpenWorkspaceArchives={() => {
+              setDiscoveryRoute(null);
+              if (window.location.pathname !== '/') {
+                window.history.pushState(null, '', '/');
+              }
+              setSection('archives');
+            }}
+          />
+        ) : publicPage ? (
           <PublicCompliancePages
             page={publicPage}
             onNavigatePage={openPublicPage}
@@ -1313,6 +1417,7 @@ function AppShell() {
               setSection('timeline');
             }}
             onOpenDocPage={openPublicPage}
+            onOpenPublicDiscovery={(route) => navigateDiscovery(route || { view: 'landing' })}
           />
         )}
 
