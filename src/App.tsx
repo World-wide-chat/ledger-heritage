@@ -1309,8 +1309,8 @@ function AppShell() {
       {/* Workspace Sub-Toolbar when inside an active workspace section */}
       {!publicPage && firebaseUser && section !== 'home' && activeTree && (
         <div className="border-b border-zinc-200 dark:border-zinc-800 bg-white/70 dark:bg-[#10151D]">
-          <div className="max-w-[1440px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 w-full sm:w-auto">
               <select
                 value={activeTree.id}
                 onChange={(e) => {
@@ -1321,7 +1321,7 @@ function AppShell() {
                   setIsCreatingPerson(false);
                   setRelationSeed(null);
                 }}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 max-w-xs truncate"
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 max-w-full sm:max-w-xs truncate"
               >
                 {trees.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -1329,12 +1329,12 @@ function AppShell() {
                   </option>
                 ))}
               </select>
-              <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums whitespace-nowrap">
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
                 {people.length} members · {marriages.length} unions · {citations.length} sources
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowActivityModal(true)}
