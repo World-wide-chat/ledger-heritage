@@ -633,6 +633,172 @@ export function registerFamilySearchDiscoveryRoutes(
     });
   });
 
+  app.post('/api/familysearch/memories', async (req, res) => {
+    const auth = requireSession(req, res, opts, true);
+    if (!auth) return;
+
+    const ALLOWED_MEMORY_CONTENT_TYPES = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+      'image/tiff',
+      'image/webp',
+      'image/bmp',
+      'application/pdf',
+      'text/plain',
+      'application/json',
+      'application/x-fs-v1+json',
+      'application/x-gedcomx-v1+json',
+    ]);
+
+    const rawContentType = String(req.headers['content-type'] || 'application/octet-stream')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    if (!ALLOWED_MEMORY_CONTENT_TYPES.has(rawContentType)) {
+      res.status(400).json({ error: 'Unsupported memory upload content type.' });
+      return;
+    }
+
+    const qs = new URLSearchParams();
+    appendAllowedQueryParams(qs, req.query, ['title', 'description', 'filename', 'type']);
+    const queryStr = qs.toString();
+
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${auth.session.accessToken}`,
+      Accept: 'application/x-fs-v1+json, application/json',
+      'Content-Type': rawContentType,
+    };
+
+    const rawDisposition =
+      typeof req.headers['content-disposition'] === 'string'
+        ? req.headers['content-disposition']
+        : '';
+    const fnMatch = rawDisposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i);
+    const rawFilename =
+      fnMatch?.[1]?.trim() ||
+      (typeof req.query['filename'] === 'string' ? req.query['filename'].trim() : '');
+    if (rawFilename) {
+      const safeFilename = rawFilename
+        .replace(/^.*[\\/]/, '')
+        .replace(/["\\\r\n;]+/g, '')
+        .trim()
+        .slice(0, 120);
+      if (safeFilename) {
+        headers['Content-Disposition'] = `attachment; filename="${safeFilename}"`;
+      }
+    }
+
+    const reason = sanitizeReason(req);
+    if (reason) {
+      headers['X-Reason'] = reason;
+    }
+
+    let outgoingBody: string | Buffer;
+    if (
+      rawContentType === 'application/json' ||
+      rawContentType === 'application/x-fs-v1+json' ||
+      rawContentType === 'application/x-gedcomx-v1+json'
+    ) {
+      let jsonBody: unknown = req.body;
+      if (jsonBody === undefined) {
+        const jsonChunks: Buffer[] = [];
+        let jsonBytes = 0;
+        for await (const chunk of req) {
+          const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          jsonBytes += buf.length;
+          if (jsonBytes > 2 * 1024 * 1024) {
+            res.status(413).json({ error: 'JSON memory payload exceeds 2MB limit.' });
+            return;
+          }
+          jsonChunks.push(buf);
+        }
+        try {
+          jsonBody = JSON.parse(Buffer.concat(jsonChunks).toString('utf8'));
+        } catch {
+          res.status(400).json({ error: 'Invalid JSON request body.' });
+          return;
+        }
+      }
+      if (typeof jsonBody !== 'object' || jsonBody === null || Array.isArray(jsonBody)) {
+        res.status(400).json({ error: 'Request body must be a JSON object.' });
+        return;
+      }
+      outgoingBody = JSON.stringify(jsonBody);
+    } else {
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      const maxUploadBytes = 15 * 1024 * 1024;
+      for await (const chunk of req) {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        totalBytes += buf.length;
+        if (totalBytes > maxUploadBytes) {
+          res.status(413).json({ error: 'Memory file upload exceeds 15MB limit.' });
+          return;
+        }
+        chunks.push(buf);
+      }
+      if (totalBytes === 0) {
+        res.status(400).json({ error: 'Memory file upload body is empty.' });
+        return;
+      }
+      outgoingBody = Buffer.concat(chunks);
+    }
+
+    try {
+      const upstream = await fetch(
+        `${getFamilySearchApiBase()}/platform/memories/memories${queryStr ? `?${queryStr}` : ''}`,
+        {
+          method: 'POST',
+          headers,
+          body: outgoingBody as unknown as BodyInit,
+          signal: AbortSignal.timeout(30000),
+        }
+      );
+
+      if (upstream.status === 401) {
+        clearExpiredSession(auth.sid, res, opts);
+        res.status(401).json({ error: 'FamilySearch session expired. Please reconnect.' });
+        return;
+      }
+
+      const rawText = await upstream.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText.trim()) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!upstream.ok) {
+        const upstreamError =
+          (parsed?.['error_description'] as string | undefined) ||
+          (parsed?.['error'] as string | undefined) ||
+          `FamilySearch memory upload returned HTTP ${upstream.status}.`;
+        res.status(upstream.status === 403 ? 403 : 400).json({ error: upstreamError });
+        return;
+      }
+
+      const rawLocation = upstream.headers.get('location') || '';
+      const location = rawLocation && isAllowedFsHttpsUrl(rawLocation) ? rawLocation : '';
+      const entityId =
+        upstream.headers.get('x-entity-id') || upstream.headers.get('x-entity-forwarded-id') || '';
+      res.status(upstream.status === 204 ? 200 : upstream.status).json({
+        ok: true,
+        uploaded: true,
+        ...(location ? { location } : {}),
+        ...(entityId ? { entityId } : {}),
+        data: parsed,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to upload FamilySearch memory.',
+      });
+    }
+  });
+
   app.get('/api/familysearch/users/current', async (req, res) => {
     await forwardJsonRequest(req, res, opts, {
       method: 'GET',
