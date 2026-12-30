@@ -649,15 +649,25 @@ export function registerFamilySearchDiscoveryRoutes(
       'application/json',
       'application/x-fs-v1+json',
       'application/x-gedcomx-v1+json',
+      'multipart/form-data',
     ]);
 
-    const rawContentType = String(req.headers['content-type'] || 'application/octet-stream')
-      .split(';')[0]
-      .trim()
-      .toLowerCase();
+    const fullContentTypeHeader = String(req.headers['content-type'] || 'application/octet-stream');
+    const rawContentType = fullContentTypeHeader.split(';')[0].trim().toLowerCase();
     if (!ALLOWED_MEMORY_CONTENT_TYPES.has(rawContentType)) {
       res.status(400).json({ error: 'Unsupported memory upload content type.' });
       return;
+    }
+
+    let outgoingContentType = rawContentType;
+    if (rawContentType === 'multipart/form-data') {
+      const boundaryMatch = fullContentTypeHeader.match(/;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
+      const boundary = (boundaryMatch?.[1] || boundaryMatch?.[2] || '').trim();
+      if (!boundary || boundary.length > 70 || !/^[A-Za-z0-9'()+_,-./:=?]+$/.test(boundary)) {
+        res.status(400).json({ error: 'Invalid or missing multipart boundary.' });
+        return;
+      }
+      outgoingContentType = `multipart/form-data; boundary=${boundary}`;
     }
 
     const qs = new URLSearchParams();
@@ -667,7 +677,7 @@ export function registerFamilySearchDiscoveryRoutes(
     const headers: Record<string, string> = {
       Authorization: `Bearer ${auth.session.accessToken}`,
       Accept: 'application/x-fs-v1+json, application/json',
-      'Content-Type': rawContentType,
+      'Content-Type': outgoingContentType,
     };
 
     const rawDisposition =
