@@ -314,6 +314,16 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
                   <LogIn className="w-4 h-4" />
                   Sign In with Google
                 </button>
+                {onOpenPublicDiscovery && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPublicDiscovery({ view: 'landing' })}
+                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium rounded-xl border border-emerald-800/40 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-200 hover:border-emerald-800 dark:hover:border-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
+                    Browse Historical Records
+                  </button>
+                )}
                 {onOpenDocPage && (
                   <button
                     type="button"
@@ -369,6 +379,17 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
                   Import (.ged)
                 </button>
 
+                {onOpenPublicDiscovery && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPublicDiscovery({ view: 'landing' })}
+                    className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium rounded-xl border border-emerald-800/40 bg-emerald-50/70 dark:border-emerald-500/40 dark:bg-emerald-950/30 text-emerald-950 dark:text-emerald-200 hover:border-emerald-800 dark:hover:border-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
+                    Browse Historical Records
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={onSignOut}
@@ -392,6 +413,80 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
           />
         </div>
       </section>
+
+      {/* Historical Records & Public Discovery Hub */}
+      {onOpenPublicDiscovery && (
+        <section className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] p-6 md:p-7 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-emerald-800 dark:text-emerald-400">
+                Historical Records &amp; Public Discovery
+              </p>
+              <h2 className="text-xl md:text-2xl font-serif font-medium text-zinc-900 dark:text-zinc-100 mt-0.5">
+                Explore Collections, Directories &amp; Archive Tools
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenPublicDiscovery({ view: 'landing' })}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-400 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Open Public Discovery
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => onOpenPublicDiscovery({ view: 'collections' })}
+              className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 text-left hover:border-emerald-800 dark:hover:border-emerald-500 transition-colors cursor-pointer"
+            >
+              <p className="font-semibold text-zinc-900 dark:text-zinc-100">Record Collections</p>
+              <p className="text-zinc-500 dark:text-zinc-400 mt-1">
+                Browse approved public collections and source citations.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPublicDiscovery({ view: 'countries' })}
+              className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 text-left hover:border-emerald-800 dark:hover:border-emerald-500 transition-colors cursor-pointer"
+            >
+              <p className="font-semibold text-zinc-900 dark:text-zinc-100">Countries &amp; Regions</p>
+              <p className="text-zinc-500 dark:text-zinc-400 mt-1">
+                Explore archive directories organized by country and region.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenPublicDiscovery({ view: 'categories' })}
+              className="p-4 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 text-left hover:border-emerald-800 dark:hover:border-emerald-500 transition-colors cursor-pointer"
+            >
+              <p className="font-semibold text-zinc-900 dark:text-zinc-100">Record Categories</p>
+              <p className="text-zinc-500 dark:text-zinc-400 mt-1">
+                Census, vital, military, immigration, newspapers &amp; probate.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (user) {
+                  onOpenArchiveSearch('');
+                } else {
+                  onSignIn();
+                }
+              }}
+              className="p-4 rounded-lg border border-emerald-800/30 dark:border-emerald-500/35 bg-emerald-50/50 dark:bg-emerald-950/20 text-left hover:border-emerald-800 dark:hover:border-emerald-400 transition-colors cursor-pointer"
+            >
+              <p className="font-semibold text-emerald-950 dark:text-emerald-200">Contribute &amp; Search</p>
+              <p className="text-emerald-900/80 dark:text-emerald-300/80 mt-1">
+                {user
+                  ? 'Open Web Archives for matching, contributions & admin tools.'
+                  : 'Sign in to match trees, contribute records & manage archives.'}
+              </p>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Operational Standards Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 border-y border-zinc-200 dark:border-zinc-800 py-6">

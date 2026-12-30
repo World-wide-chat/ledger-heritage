@@ -207,7 +207,10 @@ function AppShell() {
 
   const clearPublicPage = () => {
     setPublicPage(null);
-    if (window.location.hash) {
+    setDiscoveryRoute(null);
+    if (window.location.pathname.startsWith('/discover')) {
+      window.history.replaceState(null, '', '/');
+    } else if (window.location.hash) {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
     }
   };
@@ -1162,11 +1165,35 @@ function AppShell() {
             Heritage Ledger
           </button>
 
-          {/* Zone 2: 5 Single-line Nav Links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-600 dark:text-zinc-400">
+          {/* Zone 2: Single-line Nav Links */}
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-zinc-600 dark:text-zinc-400">
+            <button
+              type="button"
+              onClick={() => {
+                clearPublicPage();
+                setSection('home');
+              }}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                !publicPage && !discoveryRoute && section === 'home'
+                  ? 'text-emerald-900 dark:text-emerald-400 border-b-2 border-emerald-900 dark:border-emerald-400'
+                  : 'hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateDiscovery({ view: 'landing' })}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                discoveryRoute
+                  ? 'text-emerald-900 dark:text-emerald-400 border-b-2 border-emerald-900 dark:border-emerald-400'
+                  : 'hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              Discover
+            </button>
             {(
               [
-                { id: 'home', label: 'Home' },
                 { id: 'tree', label: 'Family Tree' },
                 { id: 'timeline', label: 'Timeline & Gallery' },
                 { id: 'dna', label: 'DNA & Chat' },
@@ -1178,14 +1205,14 @@ function AppShell() {
                 type="button"
                 onClick={() => {
                   clearPublicPage();
-                  if (navItem.id !== 'home' && !firebaseUser) {
+                  if (!firebaseUser) {
                     handleSignIn();
                     return;
                   }
                   setSection(navItem.id);
                 }}
                 className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
-                  !publicPage && section === navItem.id
+                  !publicPage && !discoveryRoute && section === navItem.id
                     ? 'text-emerald-900 dark:text-emerald-400 border-b-2 border-emerald-900 dark:border-emerald-400'
                     : 'hover:text-zinc-900 dark:hover:text-zinc-100'
                 }`}
@@ -1228,9 +1255,33 @@ function AppShell() {
 
       {/* Mobile Nav Strip */}
       <div className="md:hidden border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] px-4 py-2 flex items-center gap-2 overflow-x-auto">
+        <button
+          type="button"
+          onClick={() => {
+            clearPublicPage();
+            setSection('home');
+          }}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+            !publicPage && !discoveryRoute && section === 'home'
+              ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+              : 'text-zinc-600 dark:text-zinc-300'
+          }`}
+        >
+          Home
+        </button>
+        <button
+          type="button"
+          onClick={() => navigateDiscovery({ view: 'landing' })}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+            discoveryRoute
+              ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+              : 'text-zinc-600 dark:text-zinc-300'
+          }`}
+        >
+          Discover
+        </button>
         {(
           [
-            { id: 'home', label: 'Home' },
             { id: 'tree', label: 'Tree' },
             { id: 'timeline', label: 'Timeline' },
             { id: 'dna', label: 'DNA' },
@@ -1245,7 +1296,7 @@ function AppShell() {
               setSection(navItem.id);
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
-              !publicPage && section === navItem.id
+              !publicPage && !discoveryRoute && section === navItem.id
                 ? 'bg-emerald-900 text-white dark:bg-emerald-600'
                 : 'text-zinc-600 dark:text-zinc-300'
             }`}
