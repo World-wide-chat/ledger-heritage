@@ -11,6 +11,9 @@ bunx wrangler login
 bun run deploy:cloudflare
 ```
 
+Configure the Cloudflare build's deploy command to `bun run deploy:cloudflare`.
+The `--no-autoconfig` flag keeps Wrangler from treating the Worker as a Vite app.
+
 Set the Gemini API key as a Worker secret to enable AI features:
 
 ```sh
