@@ -497,6 +497,68 @@ export function registerFamilySearchDiscoveryRoutes(
     }
   );
 
+  app.get(
+    '/api/familysearch/child-and-parents-relationships/:caprid/source-references',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      if (!isValidId(caprid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'GET',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/source-references`,
+        errorLabel: `child-and-parents source references for ${caprid}`,
+      });
+    }
+  );
+
+  app.post(
+    '/api/familysearch/child-and-parents-relationships/:caprid/source-references',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      if (!isValidId(caprid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'POST',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/source-references`,
+        contentType: FS_JSON_CONTENT_TYPE,
+        includeBody: true,
+        includeReason: true,
+        requireOrigin: true,
+        emptyOkPayload: { ok: true, childAndParentsRelationshipId: caprid },
+        errorLabel: `child-and-parents source reference creation for ${caprid}`,
+      });
+    }
+  );
+
+  app.delete(
+    '/api/familysearch/child-and-parents-relationships/:caprid/source-references/:srid',
+    async (req, res) => {
+      const caprid = String(req.params['caprid'] ?? '').trim();
+      const srid = String(req.params['srid'] ?? '').trim();
+      if (!isValidId(caprid) || !isValidId(srid)) {
+        res.status(400).json({ error: 'Invalid Child-and-Parents Relationship or Source Reference ID.' });
+        return;
+      }
+      await forwardJsonRequest(req, res, opts, {
+        method: 'DELETE',
+        upstreamPath: `/platform/tree/child-and-parents-relationships/${encodeURIComponent(caprid)}/source-references/${encodeURIComponent(srid)}`,
+        includeReason: true,
+        requireOrigin: true,
+        emptyOkPayload: {
+          ok: true,
+          childAndParentsRelationshipId: caprid,
+          sourceReferenceId: srid,
+          deleted: true,
+        },
+        errorLabel: `child-and-parents source reference ${srid}`,
+      });
+    }
+  );
+
   // ── Person Portrait & Sources ───────────────────────────────────────────────
 
   app.get('/api/familysearch/persons/:pid/portrait', async (req, res) => {
