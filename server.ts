@@ -458,7 +458,7 @@ function workerJsonParser(req: express.Request, res: express.Response, next: exp
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'DELETE') return next();
   const contentType = String(req.headers['content-type'] || '').toLowerCase();
-  if (!contentType.includes('application/json')) return next();
+  if (!contentType.includes('application/json') && !contentType.includes('+json')) return next();
 
   const maxBytes = 2 * 1024 * 1024;
   const chunks: Buffer[] = [];
@@ -503,7 +503,7 @@ export function createApp(options: { workerMode?: boolean } = {}) {
   if (options.workerMode) {
     app.use(workerJsonParser);
   } else {
-    app.use(express.json({ limit: '2mb' }));
+    app.use(express.json({ limit: '2mb', type: ['application/json', 'application/*+json'] }));
   }
 
   const fsSessionCookieBase = {
