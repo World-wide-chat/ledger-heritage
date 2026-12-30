@@ -8,7 +8,9 @@ import {
   Database,
   ExternalLink,
   Eye,
+  EyeOff,
   FileUp,
+  Flag,
   Globe,
   Image as ImageIcon,
   Loader2,
@@ -44,20 +46,51 @@ import {
   type HistoricalMediaRow,
   type HistoricalModuleType,
   type ProfileMatchGroup,
+  type ProfileMatchItem,
   type RecordComparisonResult,
   type WorldRegionId,
 } from '../lib/historicalDbClient';
+import {
+  buildDiscoveryProfilePayload,
+  dismissHistoricalMatch,
+  isRecordDismissedForPerson,
+  isRecordReviewRequestedForPerson,
+  isRecordSavedForPerson,
+  requestHistoricalMatchReview,
+  saveHistoricalRecordAsCitation,
+} from '../lib/recordDiscovery';
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
 import { InternationalGenealogyHub } from './InternationalGenealogyHub';
 import { CommunityContributionCenter } from './CommunityContributionCenter';
-import { MAX_LENGTHS, type Person } from '../types';
+import {
+  MAX_LENGTHS,
+  type BurialRecord,
+  type CareerMilestone,
+  type Citation,
+  type EstateRecord,
+  type FamilyResidence,
+  type Hint,
+  type Marriage,
+  type MilitaryRecord,
+  type Person,
+  type ResearchTask,
+} from '../types';
 
 interface HistoricalRecordsDatabaseProps {
   treeId: string;
   userId: string;
   userName?: string;
   people: Person[];
+  marriages?: Marriage[];
+  hints?: Hint[];
+  citations?: Citation[];
+  tasks?: ResearchTask[];
+  burials?: BurialRecord[];
+  militaryRecords?: MilitaryRecord[];
+  milestones?: CareerMilestone[];
+  estates?: EstateRecord[];
+  residences?: FamilyResidence[];
   canEdit: boolean;
   onImportedPerson: (personId: string) => void;
 }
@@ -149,6 +182,15 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   treeId,
   userId,
   people,
+  marriages = [],
+  hints = [],
+  citations = [],
+  tasks = [],
+  burials = [],
+  militaryRecords = [],
+  milestones = [],
+  estates = [],
+  residences = [],
   canEdit,
   onImportedPerson,
 }) => {
@@ -219,10 +261,27 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
   const [comparingRecord, setComparingRecord] = useState(false);
   const [comparisonResult, setComparisonResult] = useState<RecordComparisonResult | null>(null);
 
-  // Tree Matching state
+  // Tree Matching state (Step 7 full-tree discovery with progress tracking)
   const [matching, setMatching] = useState(false);
   const [matchGroups, setMatchGroups] = useState<ProfileMatchGroup[]>([]);
   const [matchNote, setMatchNote] = useState('');
+  const [matchProgress, setMatchProgress] = useState({
+    scanned: 0,
+    total: 0,
+    currentLabel: '',
+    matchesFound: 0,
+    peopleWithMatches: 0,
+    cancelled: false,
+    failedBatches: 0,
+  });
+  const [matchFilter, setMatchFilter] = useState<'all' | 'with_matches' | 'with_conflicts'>('all');
+  const [showDismissedMatches, setShowDismissedMatches] = useState(false);
+  const [expandedMatchProfiles, setExpandedMatchProfiles] = useState<Set<string>>(() => new Set());
+  const [busyMatchActionKey, setBusyMatchActionKey] = useState<string | null>(null);
+  const [localSavedMatchKeys, setLocalSavedMatchKeys] = useState<Set<string>>(() => new Set());
+  const [localDismissedMatchKeys, setLocalDismissedMatchKeys] = useState<Set<string>>(() => new Set());
+  const [localReviewMatchKeys, setLocalReviewMatchKeys] = useState<Set<string>>(() => new Set());
+  const cancelMatchRef = useRef(false);
 
   // Import state
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -568,51 +627,191 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       setBannerError('Add at least one person to your family tree first.');
       return;
     }
+    cancelMatchRef.current = false;
     setMatching(true);
     setBannerError(null);
-    try {
-      const byId = new Map(people.map((p) => [p.id, p]));
-      const payloadProfiles = people.slice(0, 20).map((p) => {
-        const relatedNames: string[] = [];
-        for (const pid of p.parentIds || []) {
-          const rel = byId.get(pid);
-          if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
-        }
-        for (const sid of p.spouseIds || []) {
-          const rel = byId.get(sid);
-          if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
-        }
-        const eventHints: string[] = [
-          p.occupation,
-          p.birthPlace,
-          p.deathPlace,
-        ]
-          .map((x) => (x || '').trim())
-          .filter((x) => x.length >= 3);
+    setBannerNotice(null);
+    setMatchGroups([]);
+    setMatchNote('');
+    setExpandedMatchProfiles(new Set());
 
-        return {
-          id: p.id,
-          firstName: p.firstName,
-          lastName: p.lastName,
-          maidenName: p.maidenName,
-          birthDate: p.birthDate,
-          deathDate: p.deathDate,
-          birthPlace: p.birthPlace,
-          deathPlace: p.deathPlace,
-          relatedNames: Array.from(new Set(relatedNames)).filter(Boolean),
-          eventHints: Array.from(new Set(eventHints)),
-        };
-      });
-      const res = await apiFetchJson<{ results: ProfileMatchGroup[]; note: string }>('/api/historical-db/match', {
-        method: 'POST',
-        body: JSON.stringify({ profiles: payloadProfiles }),
-      });
-      setMatchGroups(res.results || []);
-      setMatchNote(res.note || '');
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Matching failed.');
+    const chunkSize = 5;
+    const total = people.length;
+    let scanned = 0;
+    let matchesFound = 0;
+    let peopleWithMatches = 0;
+    let failedBatches = 0;
+    const collected: ProfileMatchGroup[] = [];
+    const autoExpand = new Set<string>();
+
+    setMatchProgress({
+      scanned: 0,
+      total,
+      currentLabel: 'Preparing family tree profiles…',
+      matchesFound: 0,
+      peopleWithMatches: 0,
+      cancelled: false,
+      failedBatches: 0,
+    });
+
+    try {
+      for (let i = 0; i < total; i += chunkSize) {
+        if (cancelMatchRef.current) {
+          setMatchProgress((prev) => ({ ...prev, cancelled: true, currentLabel: 'Scan paused by member.' }));
+          setBannerNotice(`Scan cancelled after checking ${scanned} of ${total} family members.`);
+          break;
+        }
+        const batchPeople = people.slice(i, i + chunkSize);
+        const currentLabel = batchPeople
+          .map((p) => `${p.firstName} ${p.lastName}`.trim())
+          .filter(Boolean)
+          .join(', ');
+
+        setMatchProgress({
+          scanned,
+          total,
+          currentLabel,
+          matchesFound,
+          peopleWithMatches,
+          cancelled: false,
+          failedBatches,
+        });
+
+        const payloadProfiles = batchPeople.map((p) =>
+          buildDiscoveryProfilePayload(p, {
+            allPeople: people,
+            marriages,
+            burials,
+            militaryRecords,
+            milestones,
+            estates,
+            residences,
+          })
+        );
+
+        try {
+          const res = await apiFetchJson<{ results: ProfileMatchGroup[]; note: string }>(
+            '/api/historical-db/match',
+            {
+              method: 'POST',
+              body: JSON.stringify({ profiles: payloadProfiles }),
+            }
+          );
+          const batchGroups = res.results || [];
+          for (const g of batchGroups) {
+            collected.push(g);
+            if (g.matches.length > 0) {
+              peopleWithMatches += 1;
+              matchesFound += g.matches.length;
+              autoExpand.add(g.profileId);
+            }
+          }
+          if (res.note) setMatchNote(res.note);
+          setMatchGroups([...collected]);
+          setExpandedMatchProfiles(new Set(autoExpand));
+        } catch (err) {
+          failedBatches += 1;
+          const msg = err instanceof Error ? err.message : 'Batch scan failed.';
+          if (/not configured|sign in|401|503/i.test(msg)) {
+            setBannerError(msg);
+            break;
+          }
+          setBannerError(`Some batches could not be scanned: ${msg}`);
+        }
+
+        scanned += batchPeople.length;
+        setMatchProgress({
+          scanned,
+          total,
+          currentLabel,
+          matchesFound,
+          peopleWithMatches,
+          cancelled: false,
+          failedBatches,
+        });
+      }
+
+      if (!cancelMatchRef.current && failedBatches === 0) {
+        setBannerNotice(
+          `Completed full-tree scan of ${scanned} family member${scanned === 1 ? '' : 's'}: ${matchesFound} possible match${matchesFound === 1 ? '' : 'es'} across ${peopleWithMatches} profile${peopleWithMatches === 1 ? '' : 's'}.`
+        );
+      }
     } finally {
       setMatching(false);
+    }
+  };
+
+  const handleSaveDiscoveredMatch = async (personId: string, m: ProfileMatchItem) => {
+    if (!canEdit || busyMatchActionKey) return;
+    const pairKey = `${personId}:${m.record.id}`;
+    setBusyMatchActionKey(`save:${pairKey}`);
+    setBannerError(null);
+    try {
+      await saveHistoricalRecordAsCitation({
+        treeId,
+        userId,
+        personId,
+        match: m,
+      });
+      setLocalSavedMatchKeys((prev) => new Set(prev).add(pairKey));
+      setCitedIds((prev) => new Set(prev).add(m.record.id));
+      setBannerNotice(`Saved "${m.record.source_title || m.record.full_name}" to Sources (family tree not auto-changed).`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to save record.');
+    } finally {
+      setBusyMatchActionKey(null);
+    }
+  };
+
+  const handleDismissDiscoveredMatch = async (personId: string, m: ProfileMatchItem) => {
+    if (busyMatchActionKey) return;
+    const pairKey = `${personId}:${m.record.id}`;
+    if (!canEdit) {
+      setLocalDismissedMatchKeys((prev) => new Set(prev).add(pairKey));
+      return;
+    }
+    setBusyMatchActionKey(`dismiss:${pairKey}`);
+    setBannerError(null);
+    try {
+      await dismissHistoricalMatch({
+        treeId,
+        userId,
+        personId,
+        match: m,
+        existingHints: hints,
+      });
+      setLocalDismissedMatchKeys((prev) => new Set(prev).add(pairKey));
+      setBannerNotice('Historical match dismissed.');
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to dismiss match.');
+    } finally {
+      setBusyMatchActionKey(null);
+    }
+  };
+
+  const handleRequestReviewDiscoveredMatch = async (
+    personId: string,
+    personName: string,
+    m: ProfileMatchItem
+  ) => {
+    if (!canEdit || busyMatchActionKey) return;
+    const pairKey = `${personId}:${m.record.id}`;
+    setBusyMatchActionKey(`review:${pairKey}`);
+    setBannerError(null);
+    try {
+      await requestHistoricalMatchReview({
+        treeId,
+        userId,
+        personId,
+        personName,
+        match: m,
+      });
+      setLocalReviewMatchKeys((prev) => new Set(prev).add(pairKey));
+      setBannerNotice(`Review task created for ${personName}. No automatic changes were made.`);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Unable to request review.');
+    } finally {
+      setBusyMatchActionKey(null);
     }
   };
 
@@ -1534,105 +1733,393 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         />
       )}
 
-      {/* TAB 2: TREE MATCHES */}
-      {subTab === 'matches' && (
-        <div className="space-y-4">
-          <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h3 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">
-                Match Family Tree Profiles to Historical Records
-              </h3>
-              <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-                Compares up to 20 profiles from your active Firestore tree using full names, phonetic Soundex, spelling variations, birth/death dates, locations, family relationships (parents & spouses), and historical events. Uncertain identities are never auto-merged.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={matching || !status?.configured || !status?.schemaReady}
-              onClick={() => void runTreeMatching()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
-            >
-              {matching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              Scan Tree for Matches
-            </button>
-          </div>
+      {/* TAB 2: TREE MATCHES (Full-Tree Discovery with Progress Tracking) */}
+      {subTab === 'matches' && (() => {
+        const peopleById = new Map(people.map((p) => [p.id, p]));
+        const progressPct =
+          matchProgress.total > 0
+            ? Math.min(100, Math.round((matchProgress.scanned / matchProgress.total) * 100))
+            : 0;
 
-          {matchNote && <p className="text-xs text-zinc-500 dark:text-zinc-400">{matchNote}</p>}
+        const filteredGroups = matchGroups.filter((group) => {
+          if (matchFilter === 'with_matches') return group.matches.length > 0;
+          if (matchFilter === 'with_conflicts') {
+            return group.matches.some((m) => (m.differences?.length || 0) > 0);
+          }
+          return true;
+        });
 
-          {matchGroups.map((group) => (
-            <div
-              key={group.profileId}
-              className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-3"
-            >
-              <h4 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
-                {group.profileName}{' '}
-                <span className="text-xs font-sans font-normal text-zinc-500">
-                  ({group.matches.length} possible match{group.matches.length === 1 ? '' : 'es'})
-                </span>
-              </h4>
-              {group.matches.length === 0 ? (
-                <p className="text-xs text-zinc-500">No probable matches found in the indexed records.</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {group.matches.map((m) => (
-                    <div
-                      key={`${group.profileId}-${m.record.id}`}
-                      className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40 p-3.5 space-y-2"
+        return (
+          <div className="space-y-4">
+            <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">
+                    Automatic Family History Discovery — Entire Tree ({people.length} {people.length === 1 ? 'person' : 'people'})
+                  </h3>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1 max-w-3xl">
+                    Scans every member in your family tree against connected historical records using names, alternate names, birth/death dates, places of residence, parents, spouses, known children, and other documented relationships. Never automatically edits your tree or merges people.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {matching && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelMatchRef.current = true;
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100">
-                            {m.record.full_name}
-                          </span>
-                          <span className="text-xs text-zinc-500 ml-2">
-                            {moduleLabel(m.record.module_type)}
-                          </span>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 text-[11px] font-medium rounded-md uppercase tracking-wide ${
-                            confidenceClasses[m.confidenceLevel]
-                          }`}
-                        >
-                          {m.confidenceLevel} · {m.score}%
-                        </span>
-                      </div>
-                      <ul className="list-disc list-inside text-xs text-zinc-600 dark:text-zinc-400 space-y-0.5">
-                        {m.evidence.map((ev) => (
-                          <li key={ev}>{ev}</li>
-                        ))}
-                      </ul>
-                      <div className="flex flex-wrap items-center gap-3 pt-1">
-                        {m.record.source_url && isSafeHttpUrl(m.record.source_url) && (
-                          <a
-                            href={m.record.source_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-xs text-emerald-800 dark:text-emerald-400 hover:underline"
-                          >
-                            {m.record.source_title || 'View original source'}
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                        {canEdit && (
-                          <button
-                            type="button"
-                            disabled={citedIds.has(m.record.id) || citingId === m.record.id}
-                            onClick={() => void handleCiteToTree(m.record, group.profileId)}
-                            className="ml-auto inline-flex items-center gap-1 px-3 py-1 text-xs font-medium rounded-lg border border-emerald-700 text-emerald-900 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer disabled:opacity-50"
-                          >
-                            <UserCheck className="w-3.5 h-3.5" />
-                            {citedIds.has(m.record.id) ? 'Cited' : 'Cite to Profile'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                      <X className="w-3.5 h-3.5" />
+                      Stop Scan
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={matching || !status?.configured || !status?.schemaReady || people.length === 0}
+                    onClick={() => void runTreeMatching()}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
+                  >
+                    {matching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                    {matching ? 'Scanning Tree…' : matchGroups.length > 0 ? 'Re-scan Entire Tree' : 'Find Records for Entire Tree'}
+                  </button>
+                </div>
+              </div>
+
+              {(!status?.configured || !status?.schemaReady) && (
+                <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    No connected historical records database is configured yet. Only actual connected records are searched — connect your PostgreSQL credentials to run full-tree discovery.
+                  </span>
+                </div>
+              )}
+
+              {/* Live Progress Bar */}
+              {(matching || matchProgress.total > 0) && (
+                <div className="space-y-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                      {matching
+                        ? `Scanning ${matchProgress.currentLabel || 'family profiles'}…`
+                        : matchProgress.cancelled
+                        ? 'Scan stopped before completion'
+                        : 'Scan complete'}
+                    </span>
+                    <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {matchProgress.scanned} / {matchProgress.total} people ({progressPct}%) ·{' '}
+                      {matchProgress.matchesFound} match{matchProgress.matchesFound === 1 ? '' : 'es'} across{' '}
+                      {matchProgress.peopleWithMatches} {matchProgress.peopleWithMatches === 1 ? 'person' : 'people'}
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-700 dark:bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Filter & Dismissed controls */}
+              {matchGroups.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: `All Scanned (${matchGroups.length})` },
+                        { id: 'with_matches', label: `With Matches (${matchGroups.filter((g) => g.matches.length > 0).length})` },
+                        {
+                          id: 'with_conflicts',
+                          label: `With Conflicts (${matchGroups.filter((g) => g.matches.some((m) => (m.differences?.length || 0) > 0)).length})`,
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setMatchFilter(opt.id)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                          matchFilter === opt.id
+                            ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+                            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowDismissedMatches((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    {showDismissedMatches ? 'Hide dismissed matches' : 'Show dismissed matches'}
+                  </button>
                 </div>
               )}
             </div>
-          ))}
-        </div>
-      )}
+
+            {matchNote && <p className="text-xs text-zinc-500 dark:text-zinc-400 italic">{matchNote}</p>}
+
+            {filteredGroups.map((group) => {
+              const treePerson = peopleById.get(group.profileId);
+              const isExpanded = expandedMatchProfiles.has(group.profileId);
+              const enrichedMatches = group.matches.map((m) => {
+                const pairKey = `${group.profileId}:${m.record.id}`;
+                return {
+                  m,
+                  pairKey,
+                  saved:
+                    localSavedMatchKeys.has(pairKey) ||
+                    isRecordSavedForPerson(group.profileId, m.record.id, citations),
+                  dismissed:
+                    localDismissedMatchKeys.has(pairKey) ||
+                    isRecordDismissedForPerson(group.profileId, m.record.id, hints),
+                  reviewRequested:
+                    localReviewMatchKeys.has(pairKey) ||
+                    isRecordReviewRequestedForPerson(group.profileId, m.record.id, tasks),
+                };
+              });
+              const visibleMatches = showDismissedMatches
+                ? enrichedMatches
+                : enrichedMatches.filter((x) => !x.dismissed);
+              const conflictCount = enrichedMatches.filter(
+                (x) => !x.dismissed && (x.m.differences?.length || 0) > 0
+              ).length;
+
+              return (
+                <div
+                  key={group.profileId}
+                  className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedMatchProfiles((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(group.profileId)) next.delete(group.profileId);
+                        else next.add(group.profileId);
+                        return next;
+                      })
+                    }
+                    className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-zinc-50 dark:hover:bg-zinc-900/40 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <h4 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
+                        {group.profileName}
+                        {treePerson && (treePerson.birthDate || treePerson.deathDate) && (
+                          <span className="text-xs font-sans font-normal text-zinc-500 ml-2">
+                            ({treePerson.birthDate || '?'} – {treePerson.deathDate || (treePerson.isLiving ? 'Living' : '?')})
+                          </span>
+                        )}
+                      </h4>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 text-xs">
+                      {conflictCount > 0 && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-medium">
+                          <AlertTriangle className="w-3 h-3" />
+                          {conflictCount} with conflicts
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                          visibleMatches.length > 0
+                            ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                        }`}
+                      >
+                        {visibleMatches.length} match{visibleMatches.length === 1 ? '' : 'es'}
+                      </span>
+                      <span className="text-zinc-400 text-xs">{isExpanded ? 'Hide' : 'Show'}</span>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="px-5 pb-5 pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-zinc-500">
+                          Review carefully — matches are never automatically applied to this profile.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onImportedPerson(group.profileId)}
+                          className="text-xs font-medium text-emerald-800 dark:text-emerald-400 hover:underline cursor-pointer"
+                        >
+                          Open Profile in Tree
+                        </button>
+                      </div>
+
+                      {visibleMatches.length === 0 ? (
+                        <p className="text-xs text-zinc-500">No active matches to display for this person.</p>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {visibleMatches.map(({ m, pairKey, saved, dismissed, reviewRequested }) => {
+                            const isSaving = busyMatchActionKey === `save:${pairKey}`;
+                            const isDismissing = busyMatchActionKey === `dismiss:${pairKey}`;
+                            const isReviewing = busyMatchActionKey === `review:${pairKey}`;
+                            const anyBusy = isSaving || isDismissing || isReviewing;
+                            const conflicts = m.differences || [];
+                            const sourceName =
+                              m.record.source_title ||
+                              m.record.collection_title ||
+                              m.record.repository_name ||
+                              moduleLabel(m.record.module_type);
+
+                            return (
+                              <div
+                                key={pairKey}
+                                className={`rounded-lg border p-3.5 space-y-2 ${
+                                  dismissed
+                                    ? 'border-zinc-200/70 dark:border-zinc-800 bg-zinc-50/40 dark:bg-zinc-900/20 opacity-65'
+                                    : conflicts.length > 0
+                                    ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/20 dark:bg-amber-950/10'
+                                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-zinc-900/40'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-2">
+                                  <div>
+                                    <span className="font-medium text-sm text-zinc-900 dark:text-zinc-100">
+                                      {m.record.full_name}
+                                    </span>
+                                    {m.record.original_name && m.record.original_name !== m.record.full_name && (
+                                      <span className="text-xs text-zinc-500 ml-1.5">
+                                        ({m.record.original_name})
+                                      </span>
+                                    )}
+                                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                                      {sourceName} · {moduleLabel(m.record.module_type)}
+                                      {m.record.birth_date || m.record.birth_year
+                                        ? ` · b. ${m.record.birth_date || m.record.birth_year}`
+                                        : ''}
+                                      {m.record.death_date || m.record.death_year
+                                        ? ` · d. ${m.record.death_date || m.record.death_year}`
+                                        : ''}
+                                    </p>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 text-[11px] font-medium rounded-md uppercase tracking-wide shrink-0 ${
+                                      confidenceClasses[m.confidenceLevel]
+                                    }`}
+                                  >
+                                    {m.confidenceLevel} · {m.score}%
+                                  </span>
+                                </div>
+
+                                {m.evidence.length > 0 && (
+                                  <div className="space-y-0.5">
+                                    <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
+                                      Matching Details
+                                    </p>
+                                    <ul className="list-disc list-inside text-xs text-zinc-600 dark:text-zinc-300 space-y-0.5">
+                                      {m.evidence.map((ev, idx) => (
+                                        <li key={idx}>{ev}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {conflicts.length > 0 && (
+                                  <div className="p-2.5 rounded-md bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 space-y-0.5">
+                                    <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Differences &amp; Conflicts ({conflicts.length})
+                                    </p>
+                                    <ul className="list-disc list-inside text-xs text-amber-900 dark:text-amber-200/90 space-y-0.5">
+                                      {conflicts.map((cf, idx) => (
+                                        <li key={idx}>{cf}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {(saved || reviewRequested || dismissed) && (
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
+                                    {saved && (
+                                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                        Saved to Sources
+                                      </span>
+                                    )}
+                                    {reviewRequested && (
+                                      <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 dark:bg-blue-900/40 dark:text-blue-300">
+                                        Review Requested
+                                      </span>
+                                    )}
+                                    {dismissed && (
+                                      <span className="px-2 py-0.5 rounded bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                                        Dismissed
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-zinc-200/60 dark:border-zinc-800">
+                                  {m.record.source_url && isSafeHttpUrl(m.record.source_url) ? (
+                                    <a
+                                      href={m.record.source_url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800 dark:text-emerald-400 hover:underline"
+                                    >
+                                      View Original Record
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  ) : (
+                                    <span className="text-xs text-zinc-400">
+                                      {m.record.reference_code ? `Ref: ${m.record.reference_code}` : 'No external link'}
+                                    </span>
+                                  )}
+
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        disabled={anyBusy || saved}
+                                        onClick={() => void handleSaveDiscoveredMatch(group.profileId, m)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-emerald-700 bg-emerald-900 text-white dark:bg-emerald-600 hover:bg-emerald-800 cursor-pointer disabled:opacity-50"
+                                      >
+                                        {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
+                                        {saved ? 'Saved' : 'Save Record'}
+                                      </button>
+                                    )}
+                                    {canEdit && !reviewRequested && (
+                                      <button
+                                        type="button"
+                                        disabled={anyBusy}
+                                        onClick={() => void handleRequestReviewDiscoveredMatch(group.profileId, group.profileName, m)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 cursor-pointer disabled:opacity-50"
+                                      >
+                                        {isReviewing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />}
+                                        Request Review
+                                      </button>
+                                    )}
+                                    {!dismissed && (
+                                      <button
+                                        type="button"
+                                        disabled={anyBusy}
+                                        onClick={() => void handleDismissDiscoveredMatch(group.profileId, m)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                                      >
+                                        {isDismissing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                        Dismiss
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* TAB 3: BULK IMPORT (GEDCOM / CSV / JSON) */}
       {subTab === 'import' && (

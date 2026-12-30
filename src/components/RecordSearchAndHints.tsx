@@ -29,7 +29,21 @@ import {
   type SearchCategory,
 } from '../lib/deepSearch';
 import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
-import { MAX_LENGTHS, type FamilyTree, type Person, type WebRecordCandidate } from '../types';
+import {
+  MAX_LENGTHS,
+  type BurialRecord,
+  type CareerMilestone,
+  type Citation,
+  type EstateRecord,
+  type FamilyResidence,
+  type FamilyTree,
+  type Hint,
+  type Marriage,
+  type MilitaryRecord,
+  type Person,
+  type ResearchTask,
+  type WebRecordCandidate,
+} from '../types';
 import { OwnArchiveDatabase } from './OwnArchiveDatabase';
 import { HistoricalRecordsDatabase } from './HistoricalRecordsDatabase';
 
@@ -39,6 +53,15 @@ interface RecordSearchAndHintsProps {
   userName?: string;
   activeTree?: FamilyTree | null;
   people: Person[];
+  marriages?: Marriage[];
+  hints?: Hint[];
+  citations?: Citation[];
+  tasks?: ResearchTask[];
+  burials?: BurialRecord[];
+  militaryRecords?: MilitaryRecord[];
+  milestones?: CareerMilestone[];
+  estates?: EstateRecord[];
+  residences?: FamilyResidence[];
   canEdit: boolean;
   onImportedPerson: (personId: string) => void;
   onImportedTree?: (treeId: string) => void;
@@ -55,6 +78,15 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   userName = 'Family Historian',
   activeTree,
   people,
+  marriages = [],
+  hints = [],
+  citations = [],
+  tasks = [],
+  burials = [],
+  militaryRecords = [],
+  milestones = [],
+  estates = [],
+  residences = [],
   canEdit,
   onImportedPerson,
   onImportedTree,
@@ -423,7 +455,17 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
         <HistoricalRecordsDatabase
           treeId={treeId}
           userId={userId}
+          userName={userName}
           people={people}
+          marriages={marriages}
+          hints={hints}
+          citations={citations}
+          tasks={tasks}
+          burials={burials}
+          militaryRecords={militaryRecords}
+          milestones={milestones}
+          estates={estates}
+          residences={residences}
           canEdit={canEdit}
           onImportedPerson={onImportedPerson}
         />

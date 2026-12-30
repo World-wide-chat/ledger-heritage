@@ -222,11 +222,17 @@ export interface ProfileQueryInput {
   middleName?: string;
   lastName?: string;
   maidenName?: string;
+  alternateNames?: string[];
   birthDate?: string;
   deathDate?: string;
   birthPlace?: string;
   deathPlace?: string;
   location?: string;
+  placesOfResidence?: string[];
+  parentNames?: string[];
+  spouseNames?: string[];
+  childrenNames?: string[];
+  otherRelationships?: string[];
   relatedNames?: string[];
   eventHints?: string[];
 }
@@ -286,6 +292,38 @@ export interface MatchScoreResult {
   evidence: string[];
 }
 
+function splitNameParts(fullName: string): { first: string; last: string; normFull: string } {
+  const normFull = normalizeText(fullName);
+  const tokens = normFull.split(' ').filter(Boolean);
+  return {
+    first: tokens[0] || '',
+    last: tokens.length > 1 ? tokens[tokens.length - 1] : '',
+    normFull,
+  };
+}
+
+function matchNamesAgainstText(names: string[] | undefined, haystack: string): string[] {
+  if (!names || names.length === 0 || !haystack) return [];
+  const matched: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const trimmed = raw.trim();
+    const norm = normalizeText(trimmed);
+    if (norm.length < 3 || seen.has(norm)) continue;
+    if (haystack.includes(norm)) {
+      seen.add(norm);
+      matched.push(trimmed);
+    } else {
+      const tokens = norm.split(' ').filter((t) => t.length >= 3);
+      if (tokens.length >= 2 && tokens.every((t) => haystack.includes(t))) {
+        seen.add(norm);
+        matched.push(trimmed);
+      }
+    }
+  }
+  return matched;
+}
+
 export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandidateRow): MatchScoreResult {
   let score = 0;
   const evidence: string[] = [];
@@ -301,13 +339,36 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
   const rmn = normalizeText(record.maiden_name);
 
   const pFirstVariants = expandNameVariants(pf, pm, ps, pmn);
-  const rVariants = new Set((record.name_variants || []).map(normalizeText));
+  const rAltList = [
+    ...(record.name_variants || []),
+    record.original_name || '',
+    record.normalized_name || '',
+  ].filter(Boolean);
+  const rVariants = new Set(rAltList.map(normalizeText));
+  const rFullNorm = normalizeText(record.full_name);
+  const rOrigNorm = normalizeText(record.original_name);
+
+  const pAltParts = (profile.alternateNames || [])
+    .map((n) => ({ raw: n.trim(), ...splitNameParts(n) }))
+    .filter((x) => x.normFull.length >= 2);
+  const pAltFirsts = new Set(pAltParts.map((x) => x.first).filter(Boolean));
+  const pAltLasts = new Set(pAltParts.map((x) => x.last).filter(Boolean));
+  const pAltFullMatched = pAltParts.find(
+    (alt) =>
+      alt.normFull.length >= 4 &&
+      (alt.normFull === rFullNorm ||
+        alt.normFull === rOrigNorm ||
+        rVariants.has(alt.normFull))
+  );
 
   // First name comparison
   if (pf && rf) {
     if (pf === rf) {
       score += 24;
       evidence.push('Exact given name match');
+    } else if (pAltFirsts.has(rf)) {
+      score += 20;
+      evidence.push(`Alternate name given-name match (${record.first_name || rf})`);
     } else if (pFirstVariants.includes(rf) || rVariants.has(pf)) {
       score += 18;
       evidence.push(`Historical given name variation (${profile.firstName} ≈ ${record.first_name || rf})`);
@@ -318,6 +379,15 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
       score += 12;
       evidence.push('Close spelling match on given name');
     }
+  } else if (pAltFullMatched) {
+    score += 22;
+    evidence.push(`Alternate name match (${pAltFullMatched.raw})`);
+  }
+
+  // Exact alternate full name bonus (if primary first didn't already match exactly)
+  if (pAltFullMatched && !(pf && rf && pf === rf && ps && rs && ps === rs)) {
+    score += 10;
+    evidence.push(`Matches documented alternate name "${pAltFullMatched.raw}"`);
   }
 
   // Middle name comparison
@@ -328,16 +398,22 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
     }
   }
 
-  // Surname / Maiden name comparison
-  const pSurnames = [ps, pmn].filter(Boolean);
-  const rSurnames = [rs, rmn].filter(Boolean);
+  // Surname / Maiden / Alternate surname comparison
+  const pSurnames = Array.from(new Set([ps, pmn, ...pAltLasts].filter(Boolean)));
+  const rSurnames = Array.from(new Set([rs, rmn].filter(Boolean)));
   let surnameBest = 0;
   let surnameNote = '';
   for (const a of pSurnames) {
     for (const b of rSurnames) {
+      const isPrimary = a === ps;
+      const isMaiden = a === pmn || b === rmn;
       if (a === b && surnameBest < 32) {
         surnameBest = 32;
-        surnameNote = a === pmn || b === rmn ? 'Exact maiden/surname match' : 'Exact surname match';
+        surnameNote = isPrimary && !isMaiden
+          ? 'Exact surname match'
+          : isMaiden
+          ? 'Exact maiden/surname match'
+          : 'Alternate name surname match';
       } else if (soundex(a) && soundex(a) === soundex(b) && surnameBest < 22) {
         surnameBest = 22;
         surnameNote = `Phonetic surname match (${soundex(a)})`;
@@ -383,8 +459,15 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
     }
   }
 
-  // Location overlap
-  const pLoc = [profile.birthPlace, profile.deathPlace, profile.location].filter(Boolean).join(' ');
+  // Location & places of residence overlap
+  const pLoc = [
+    profile.birthPlace,
+    profile.deathPlace,
+    profile.location,
+    ...(profile.placesOfResidence || []),
+  ]
+    .filter(Boolean)
+    .join(' ');
   const rLoc = [
     record.birth_place,
     record.death_place,
@@ -393,41 +476,69 @@ export function scoreRecordMatch(profile: ProfileQueryInput, record: RecordCandi
     record.county,
     record.state_province,
     record.country,
+    record.historical_jurisdiction,
+    record.modern_country,
+    ...(record.location_variants || []),
   ]
     .filter(Boolean)
     .join(' ');
   const locScore = tokenOverlapScore(pLoc, rLoc);
+  const resOnlyLoc = (profile.placesOfResidence || []).filter(Boolean).join(' ');
+  const resOverlap = resOnlyLoc ? tokenOverlapScore(resOnlyLoc, rLoc) : 0;
   if (locScore >= 0.6) {
     score += 16;
-    evidence.push('Strong geographic location match');
-  } else if (locScore >= 0.3) {
+    evidence.push(
+      resOverlap >= 0.5 ? 'Strong match with documented place of residence' : 'Strong geographic location match'
+    );
+  } else if (locScore >= 0.3 || resOverlap >= 0.4) {
     score += 9;
-    evidence.push('Partial location match');
+    evidence.push(
+      resOverlap >= 0.4 ? 'Residence place overlap' : 'Partial location match'
+    );
   }
 
-  // Family relationships comparison (parents, spouses mentioned in record related_names or transcript)
-  const pRelatives = (profile.relatedNames || []).map((n) => normalizeText(n)).filter((n) => n.length >= 3);
-  if (pRelatives.length > 0) {
-    const recordRelText = normalizeText([
-      ...(record.related_names || []),
-      record.transcript || '',
-    ].join(' '));
-    const matchedRelatives: string[] = [];
-    for (const rel of profile.relatedNames || []) {
-      const normRel = normalizeText(rel);
-      if (normRel.length < 3) continue;
-      if (recordRelText.includes(normRel)) {
-        matchedRelatives.push(rel.trim());
-      } else {
-        const tokens = normRel.split(' ').filter((t) => t.length >= 3);
-        if (tokens.length >= 2 && tokens.every((t) => recordRelText.includes(t))) {
-          matchedRelatives.push(rel.trim());
-        }
-      }
+  // Family relationships comparison (parents, spouses, children, other relatives)
+  const recordRelText = normalizeText([
+    ...(record.related_names || []),
+    record.family_summary || '',
+    record.transcript || '',
+  ].join(' '));
+
+  const matchedParents = matchNamesAgainstText(profile.parentNames, recordRelText);
+  const matchedSpouses = matchNamesAgainstText(profile.spouseNames, recordRelText);
+  const matchedChildren = matchNamesAgainstText(profile.childrenNames, recordRelText);
+  const matchedOther = matchNamesAgainstText(profile.otherRelationships, recordRelText);
+
+  const labeledMatchedSet = new Set(
+    [...matchedParents, ...matchedSpouses, ...matchedChildren, ...matchedOther].map(normalizeText)
+  );
+  const fallbackMatched = matchNamesAgainstText(profile.relatedNames, recordRelText).filter(
+    (name) => !labeledMatchedSet.has(normalizeText(name))
+  );
+
+  const totalRelHits =
+    matchedParents.length +
+    matchedSpouses.length +
+    matchedChildren.length +
+    matchedOther.length +
+    fallbackMatched.length;
+
+  if (totalRelHits > 0) {
+    score += Math.min(20, totalRelHits * 10);
+    if (matchedParents.length > 0) {
+      evidence.push(`Parent match (${matchedParents.slice(0, 2).join(', ')})`);
     }
-    if (matchedRelatives.length > 0) {
-      score += Math.min(18, matchedRelatives.length * 10);
-      evidence.push(`Family relationship overlap (${matchedRelatives.slice(0, 3).join(', ')})`);
+    if (matchedSpouses.length > 0) {
+      evidence.push(`Spouse match (${matchedSpouses.slice(0, 2).join(', ')})`);
+    }
+    if (matchedChildren.length > 0) {
+      evidence.push(`Child match (${matchedChildren.slice(0, 3).join(', ')})`);
+    }
+    if (matchedOther.length > 0) {
+      evidence.push(`Other relationship match (${matchedOther.slice(0, 2).join(', ')})`);
+    }
+    if (fallbackMatched.length > 0) {
+      evidence.push(`Family relationship overlap (${fallbackMatched.slice(0, 3).join(', ')})`);
     }
   }
 
@@ -507,16 +618,28 @@ export function compareRecordWithProfile(
   const pf = normalizeText(profile.firstName);
   const ps = normalizeText(profile.lastName);
   const pmn = normalizeText(profile.maidenName);
+  const pAltParts = (profile.alternateNames || []).map(splitNameParts);
+  const pAltFirsts = pAltParts.map((x) => x.first).filter(Boolean);
+  const pAltLasts = pAltParts.map((x) => x.last).filter(Boolean);
+
   const rf = normalizeText(record.first_name || record.full_name.split(' ')[0]);
   const rs = normalizeText(record.surname || record.full_name.split(' ').slice(-1)[0]);
   const rmn = normalizeText(record.maiden_name);
 
-  if (pf && rf && pf !== rf && !expandNameVariants(pf).includes(rf) && soundex(pf) !== soundex(rf)) {
-    differences.push(`Given name differs: tree "${profile.firstName}" vs. record "${record.first_name || rf}"`);
+  if (pf && rf) {
+    const firstCompatible =
+      pf === rf ||
+      pAltFirsts.includes(rf) ||
+      expandNameVariants(pf).includes(rf) ||
+      (soundex(pf) && soundex(pf) === soundex(rf)) ||
+      (levenshtein(pf, rf) <= 2 && Math.max(pf.length, rf.length) >= 4);
+    if (!firstCompatible) {
+      differences.push(`Given name differs: tree "${profile.firstName}" vs. record "${record.first_name || rf}"`);
+    }
   }
 
-  const pSurnames = [ps, pmn].filter(Boolean);
-  const rSurnames = [rs, rmn].filter(Boolean);
+  const pSurnames = Array.from(new Set([ps, pmn, ...pAltLasts].filter(Boolean)));
+  const rSurnames = Array.from(new Set([rs, rmn].filter(Boolean)));
   if (pSurnames.length > 0 && rSurnames.length > 0) {
     const anySurnameCompatible = pSurnames.some((a) =>
       rSurnames.some((b) => a === b || (soundex(a) && soundex(a) === soundex(b)) || levenshtein(a, b) <= 2)
@@ -528,23 +651,75 @@ export function compareRecordWithProfile(
 
   const pBirthYear = extractYear(profile.birthDate);
   const rBirthYear = record.birth_year ?? extractYear(record.birth_date);
-  if (pBirthYear !== null && rBirthYear !== null && Math.abs(pBirthYear - rBirthYear) > 5) {
-    differences.push(`Birth year differs by ${Math.abs(pBirthYear - rBirthYear)} years: tree ${pBirthYear} vs. record ${rBirthYear}`);
+  if (pBirthYear !== null && rBirthYear !== null && Math.abs(pBirthYear - rBirthYear) > 2) {
+    const delta = Math.abs(pBirthYear - rBirthYear);
+    differences.push(
+      `Birth year differs by ${delta} year${delta === 1 ? '' : 's'}: tree ${pBirthYear} vs. record ${rBirthYear}`
+    );
   }
 
   const pDeathYear = extractYear(profile.deathDate);
   const rDeathYear = record.death_year ?? extractYear(record.death_date);
-  if (pDeathYear !== null && rDeathYear !== null && Math.abs(pDeathYear - rDeathYear) > 5) {
-    differences.push(`Death year differs by ${Math.abs(pDeathYear - rDeathYear)} years: tree ${pDeathYear} vs. record ${rDeathYear}`);
+  if (pDeathYear !== null && rDeathYear !== null && Math.abs(pDeathYear - rDeathYear) > 2) {
+    const delta = Math.abs(pDeathYear - rDeathYear);
+    differences.push(
+      `Death year differs by ${delta} year${delta === 1 ? '' : 's'}: tree ${pDeathYear} vs. record ${rDeathYear}`
+    );
   }
 
-  const pLoc = [profile.birthPlace, profile.deathPlace, profile.location].filter(Boolean).join(' ').trim();
-  const rLoc = [record.birth_place, record.death_place, record.event_location, record.city, record.county, record.state_province, record.country]
+  if (pBirthYear !== null && rDeathYear !== null && rDeathYear < pBirthYear) {
+    differences.push(`Timeline conflict: record death year (${rDeathYear}) is before tree birth year (${pBirthYear})`);
+  }
+  if (pDeathYear !== null && record.event_year && record.event_year > pDeathYear + 2 && record.module_type !== 'burial' && record.module_type !== 'land_probate' && record.module_type !== 'newspaper') {
+    differences.push(`Timeline conflict: record event year (${record.event_year}) is after tree death year (${pDeathYear})`);
+  }
+
+  const pLoc = [
+    profile.birthPlace,
+    profile.deathPlace,
+    profile.location,
+    ...(profile.placesOfResidence || []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const rLoc = [
+    record.birth_place,
+    record.death_place,
+    record.event_location,
+    record.city,
+    record.county,
+    record.state_province,
+    record.country,
+    record.historical_jurisdiction,
+    record.modern_country,
+  ]
     .filter(Boolean)
     .join(' ')
     .trim();
   if (pLoc && rLoc && tokenOverlapScore(pLoc, rLoc) === 0) {
-    differences.push(`Locations do not overlap: tree "${pLoc}" vs. record "${rLoc}"`);
+    differences.push(`Locations do not overlap: tree "${pLoc.slice(0, 80)}${pLoc.length > 80 ? '…' : ''}" vs. record "${rLoc.slice(0, 80)}${rLoc.length > 80 ? '…' : ''}"`);
+  }
+
+  // Detail-level spouse / parent conflicts when explicitly recorded
+  if (details) {
+    if (typeof details.spouse_name === 'string' && details.spouse_name.trim() && (profile.spouseNames || []).length > 0) {
+      const recSpouse = details.spouse_name.trim();
+      const anySpouseOverlap = (profile.spouseNames || []).some((sp) => tokenOverlapScore(sp, recSpouse) > 0);
+      if (!anySpouseOverlap) {
+        differences.push(`Spouse differs: tree lists "${profile.spouseNames!.slice(0, 2).join(', ')}" vs. record "${recSpouse}"`);
+      }
+    }
+    const recParents = [details.father_name, details.mother_name]
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+    if (recParents.length > 0 && (profile.parentNames || []).length > 0) {
+      const missingParents = recParents.filter(
+        (rp) => !(profile.parentNames || []).some((pp) => tokenOverlapScore(pp, rp) > 0)
+      );
+      if (missingParents.length === recParents.length) {
+        differences.push(`Parents differ: tree lists "${profile.parentNames!.slice(0, 2).join(', ')}" vs. record "${recParents.join(', ')}"`);
+      }
+    }
   }
 
   return {

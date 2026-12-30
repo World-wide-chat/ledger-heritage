@@ -1412,13 +1412,19 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         middleName: cleanFilterToken(raw.middleName, 60),
         lastName: cleanFilterToken(raw.lastName, 60),
         maidenName: cleanFilterToken(raw.maidenName, 60),
+        alternateNames: cleanStrArray(raw.alternateNames, 12, 100),
         birthDate: cleanStr(raw.birthDate, 40),
         deathDate: cleanStr(raw.deathDate, 40),
         birthPlace: cleanStr(raw.birthPlace, 120),
         deathPlace: cleanStr(raw.deathPlace, 120),
         location: cleanStr(raw.location, 120),
-        relatedNames: cleanStrArray(raw.relatedNames, 20, 120),
-        eventHints: cleanStrArray(raw.eventHints, 15, 120),
+        placesOfResidence: cleanStrArray(raw.placesOfResidence, 12, 120),
+        parentNames: cleanStrArray(raw.parentNames, 6, 100),
+        spouseNames: cleanStrArray(raw.spouseNames, 8, 100),
+        childrenNames: cleanStrArray(raw.childrenNames, 16, 100),
+        otherRelationships: cleanStrArray(raw.otherRelationships, 16, 100),
+        relatedNames: cleanStrArray(raw.relatedNames, 24, 120),
+        eventHints: cleanStrArray(raw.eventHints, 16, 120),
       };
 
       const comparison = compareRecordWithProfile(
@@ -1459,12 +1465,17 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         profileId: string;
         profileName: string;
         matches: Array<{
-          record: RecordCandidateRow;
+          record: RecordCandidateRow & { collection_title?: string | null; repository_name?: string | null };
           score: number;
           confidenceLevel: 'high' | 'moderate' | 'low';
           evidence: string[];
+          differences: string[];
+          autoMerged: false;
         }>;
       }> = [];
+
+      const collectionTitleCache = new Map<string, string>();
+      const repositoryNameCache = new Map<string, string>();
 
       for (const raw of rawProfiles) {
         const profile: ProfileQueryInput = {
@@ -1473,41 +1484,65 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
           middleName: cleanFilterToken(raw.middleName, 60),
           lastName: cleanFilterToken(raw.lastName, 60),
           maidenName: cleanFilterToken(raw.maidenName, 60),
+          alternateNames: cleanStrArray(raw.alternateNames, 12, 100),
           birthDate: cleanStr(raw.birthDate, 40),
           deathDate: cleanStr(raw.deathDate, 40),
           birthPlace: cleanStr(raw.birthPlace, 120),
           deathPlace: cleanStr(raw.deathPlace, 120),
           location: cleanStr(raw.location, 120),
-          relatedNames: cleanStrArray(raw.relatedNames, 20, 120),
-          eventHints: cleanStrArray(raw.eventHints, 15, 120),
+          placesOfResidence: cleanStrArray(raw.placesOfResidence, 12, 120),
+          parentNames: cleanStrArray(raw.parentNames, 6, 100),
+          spouseNames: cleanStrArray(raw.spouseNames, 8, 100),
+          childrenNames: cleanStrArray(raw.childrenNames, 16, 100),
+          otherRelationships: cleanStrArray(raw.otherRelationships, 16, 100),
+          relatedNames: cleanStrArray(raw.relatedNames, 24, 120),
+          eventHints: cleanStrArray(raw.eventHints, 16, 120),
         };
         const displayName = [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Unnamed Profile';
-        if (!profile.firstName && !profile.lastName && !profile.maidenName) continue;
+        if (!profile.firstName && !profile.lastName && !profile.maidenName && (profile.alternateNames || []).length === 0) {
+          continue;
+        }
 
-        const ors: string[] = [];
-        if (profile.lastName) {
-          ors.push(`surname.ilike.%${profile.lastName}%`);
-          ors.push(`maiden_name.ilike.%${profile.lastName}%`);
-          const sx = soundex(profile.lastName);
-          if (sx) ors.push(`surname_soundex.eq.${sx}`);
+        const ors = new Set<string>();
+        const addSurnameOrs = (rawSurname?: string) => {
+          const clean = cleanFilterToken(rawSurname, 50);
+          if (!clean) return;
+          ors.add(`surname.ilike.%${clean}%`);
+          ors.add(`maiden_name.ilike.%${clean}%`);
+          ors.add(`full_name.ilike.%${clean}%`);
+          const sx = soundex(clean);
+          if (sx) ors.add(`surname_soundex.eq.${sx}`);
+        };
+        const addFirstOrs = (rawFirst?: string) => {
+          const clean = cleanFilterToken(rawFirst, 50);
+          if (!clean) return;
+          ors.add(`first_name.ilike.%${clean}%`);
+          ors.add(`full_name.ilike.%${clean}%`);
+          const sx = soundex(clean);
+          if (sx) ors.add(`first_name_soundex.eq.${sx}`);
+        };
+
+        if (profile.lastName) addSurnameOrs(profile.lastName);
+        if (profile.maidenName) addSurnameOrs(profile.maidenName);
+        for (const alt of (profile.alternateNames || []).slice(0, 5)) {
+          const tokens = alt.split(/\s+/).filter((t) => t.length >= 2);
+          if (tokens.length > 1) {
+            addSurnameOrs(tokens[tokens.length - 1]);
+          } else if (tokens.length === 1) {
+            addFirstOrs(tokens[0]);
+            addSurnameOrs(tokens[0]);
+          }
         }
-        if (profile.maidenName) {
-          ors.push(`maiden_name.ilike.%${profile.maidenName}%`);
-          ors.push(`surname.ilike.%${profile.maidenName}%`);
+        if (ors.size === 0 && profile.firstName) {
+          addFirstOrs(profile.firstName);
         }
-        if (ors.length === 0 && profile.firstName) {
-          const sx = soundex(profile.firstName);
-          ors.push(`first_name.ilike.%${profile.firstName}%`);
-          if (sx) ors.push(`first_name_soundex.eq.${sx}`);
-        }
+        if (ors.size === 0) continue;
 
         let dbQuery = supabase
           .from('historical_records')
-          .select(
-            'id, module_type, subtype, full_name, first_name, middle_name, surname, maiden_name, name_variants, surname_soundex, first_name_soundex, birth_date, birth_year, birth_place, death_date, death_year, death_place, event_date, event_year, event_location, country, state_province, county, related_names, source_title, source_url, reference_code, transcript, is_living, is_private'
-          )
-          .or(ors.join(','))
-          .limit(60);
+          .select('*')
+          .or(Array.from(ors).slice(0, 20).join(','))
+          .limit(80);
 
         if (!admin) {
           dbQuery = dbQuery.eq('is_public', true).eq('is_private', false).eq('is_living', false);
@@ -1516,26 +1551,102 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         const { data: candidates, error } = await dbQuery;
         if (error || !candidates) continue;
 
-        const scored = (candidates as RecordCandidateRow[])
-          .filter((c) => admin || !isLikelyLiving({
-            isLiving: c.is_living,
-            birthYear: c.birth_year,
-            birthDate: c.birth_date,
-            deathYear: c.death_year,
-            deathDate: c.death_date,
-          }))
+        const eligible = (candidates as RecordCandidateRow[]).filter(
+          (c) =>
+            admin ||
+            !isLikelyLiving({
+              isLiving: c.is_living,
+              birthYear: c.birth_year,
+              birthDate: c.birth_date,
+              deathYear: c.death_year,
+              deathDate: c.death_date,
+            })
+        );
+
+        // Fetch collection/repository labels in bulk for top candidates
+        const prelim = eligible
           .map((c) => {
-            const s = scoreRecordMatch(profile, c);
+            const compared = compareRecordWithProfile(profile, c);
+            return { raw: c, compared };
+          })
+          .filter((item) => item.compared.score >= 28)
+          .sort((a, b) => b.compared.score - a.compared.score)
+          .slice(0, 10);
+
+        const missingColIds = Array.from(
+          new Set(
+            prelim
+              .map((p) => p.raw.collection_id)
+              .filter((id): id is string => Boolean(id && !collectionTitleCache.has(id)))
+          )
+        );
+        const missingRepoIds = Array.from(
+          new Set(
+            prelim
+              .map((p) => p.raw.repository_id)
+              .filter((id): id is string => Boolean(id && !repositoryNameCache.has(id)))
+          )
+        );
+
+        if (missingColIds.length > 0) {
+          const { data: cols } = await supabase
+            .from('historical_collections')
+            .select('id, title')
+            .in('id', missingColIds);
+          for (const col of cols || []) {
+            if (col.id && col.title) collectionTitleCache.set(col.id, col.title);
+          }
+        }
+        if (missingRepoIds.length > 0) {
+          const { data: repos } = await supabase
+            .from('archive_repositories')
+            .select('id, name')
+            .in('id', missingRepoIds);
+          for (const repo of repos || []) {
+            if (repo.id && repo.name) repositoryNameCache.set(repo.id, repo.name);
+          }
+        }
+
+        // Enrich top matches with module details (vital/census/church/land_probate) when available for spouse/parent conflict checks
+        const scored = await Promise.all(
+          prelim.map(async ({ raw: c, compared }) => {
+            let finalCompare = compared;
+            const moduleMeta = HISTORICAL_MODULES.find((m) => m.id === c.module_type);
+            if (moduleMeta?.detailTable) {
+              try {
+                const detailRes = await supabase
+                  .from(moduleMeta.detailTable)
+                  .select('*')
+                  .eq('record_id', c.id)
+                  .maybeSingle();
+                if (detailRes.data) {
+                  finalCompare = compareRecordWithProfile(
+                    profile,
+                    c,
+                    detailRes.data as Record<string, unknown>
+                  );
+                }
+              } catch {
+                // Keep record-level comparison if detail table is missing/empty
+              }
+            }
+            const redacted = redactLivingRecord(c, admin);
             return {
-              record: redactLivingRecord(c, admin),
-              score: s.score,
-              confidenceLevel: s.confidenceLevel,
-              evidence: s.evidence,
+              record: {
+                ...redacted,
+                collection_title: c.collection_id ? collectionTitleCache.get(c.collection_id) || null : null,
+                repository_name: c.repository_id ? repositoryNameCache.get(c.repository_id) || null : null,
+              },
+              score: finalCompare.score,
+              confidenceLevel: finalCompare.confidenceLevel,
+              evidence: finalCompare.evidence,
+              differences: finalCompare.differences,
+              autoMerged: false as const,
             };
           })
-          .filter((item) => item.score >= 28)
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 8);
+        );
+
+        scored.sort((a, b) => b.score - a.score);
 
         results.push({
           profileId: profile.id || displayName,
@@ -1547,7 +1658,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
       return res.json({
         results,
         autoMerged: false,
-        note: 'Matches are never automatically merged. Review original source evidence before citing onto your family tree.',
+        note: 'Matches are never automatically merged or applied to your family tree. Review matching details, conflicts, and original sources before saving a citation.',
       });
     } catch (err) {
       console.error('Matching error:', err);

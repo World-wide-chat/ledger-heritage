@@ -488,15 +488,19 @@ export interface AdminOverviewData {
   auditLogs: AuditLogItem[];
 }
 
+export interface ProfileMatchItem {
+  record: HistoricalDbRecord;
+  score: number;
+  confidenceLevel: 'high' | 'moderate' | 'low';
+  evidence: string[];
+  differences?: string[];
+  autoMerged?: boolean;
+}
+
 export interface ProfileMatchGroup {
   profileId: string;
   profileName: string;
-  matches: Array<{
-    record: HistoricalDbRecord;
-    score: number;
-    confidenceLevel: 'high' | 'moderate' | 'low';
-    evidence: string[];
-  }>;
+  matches: ProfileMatchItem[];
 }
 
 export async function getAuthHeaders(includeJson = true): Promise<Record<string, string>> {

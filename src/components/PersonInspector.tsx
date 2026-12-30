@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BookmarkPlus,
   BookOpen,
   Camera,
   Check,
   ChevronDown,
   Database,
   ExternalLink,
+  EyeOff,
   FileDown,
+  Flag,
   GitBranchPlus,
   GraduationCap,
   Heart,
@@ -38,6 +42,21 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeReadJson, SEARCH_CATEGORIES, type DeepSearchPreset, type SearchCategory } from '../lib/deepSearch';
+import {
+  apiFetchJson,
+  moduleLabel,
+  type HistoricalDbStatus,
+  type ProfileMatchItem,
+} from '../lib/historicalDbClient';
+import {
+  buildDiscoveryProfilePayload,
+  dismissHistoricalMatch,
+  isRecordDismissedForPerson,
+  isRecordReviewRequestedForPerson,
+  isRecordSavedForPerson,
+  requestHistoricalMatchReview,
+  saveHistoricalRecordAsCitation,
+} from '../lib/recordDiscovery';
 import { buildSmartTreeHints, suggestParentsForPerson } from '../lib/parentSuggestions';
 import { compressImageFile } from '../lib/imageUtils';
 import { exportPersonProfilePdf } from '../lib/profilePdf';
@@ -57,6 +76,7 @@ import {
   type CitationConfidence,
   type DnaBranchLink,
   type EstateRecord,
+  type FamilyResidence,
   type FamilyTree,
   type Gender,
   type HealthTrait,
@@ -94,6 +114,7 @@ interface PersonInspectorProps {
   interviews?: OralInterview[];
   milestones?: CareerMilestone[];
   estates?: EstateRecord[];
+  residences?: FamilyResidence[];
   canEdit: boolean;
   initialRelationSeed?: {
     anchorPerson: Person;
@@ -162,6 +183,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
   interviews = [],
   milestones = [],
   estates = [],
+  residences = [],
   canEdit,
   initialRelationSeed,
   isCreatingNew,
@@ -243,119 +265,180 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
   const [busyHintKey, setBusyHintKey] = useState<string | null>(null);
   const [showDismissedHints, setShowDismissedHints] = useState(false);
 
-  // Supabase Historical Database Matches for this person (Step 7)
+  // Connected Historical Records Database Discovery (Step 7)
   const [supaMatching, setSupaMatching] = useState(false);
-  const [supaMatches, setSupaMatches] = useState<Array<{ record: any; score: number; confidenceLevel: 'high' | 'moderate' | 'low'; evidence: string[] }>>([]);
+  const [supaHasSearched, setSupaHasSearched] = useState(false);
+  const [supaMatches, setSupaMatches] = useState<ProfileMatchItem[]>([]);
   const [supaMatchNote, setSupaMatchNote] = useState('');
-  const [dismissedSupaRecordIds, setDismissedSupaRecordIds] = useState<Set<string>>(() => new Set());
+  const [supaDbWarning, setSupaDbWarning] = useState<string | null>(null);
+  const [supaSearchedSummary, setSupaSearchedSummary] = useState<string>('');
+  const [showDismissedSupa, setShowDismissedSupa] = useState(false);
+  const [localDismissedSupaIds, setLocalDismissedSupaIds] = useState<Set<string>>(() => new Set());
+  const [localSavedSupaIds, setLocalSavedSupaIds] = useState<Set<string>>(() => new Set());
+  const [localReviewSupaIds, setLocalReviewSupaIds] = useState<Set<string>>(() => new Set());
 
   const handleRunSupabasePersonMatch = async () => {
     if (!person || supaMatching) return;
+    setActiveTab('hints');
+    onTabChange?.('hints');
     setSupaMatching(true);
+    setSupaHasSearched(true);
+    setSupaDbWarning(null);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const byId = new Map(allPeople.map((p) => [p.id, p]));
-      const relatedNames: string[] = [];
-      for (const pid of person.parentIds || []) {
-        const rel = byId.get(pid);
-        if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
-      }
-      for (const sid of person.spouseIds || []) {
-        const rel = byId.get(sid);
-        if (rel) relatedNames.push(`${rel.firstName} ${rel.lastName}`.trim());
-      }
-      const children = allPeople.filter((p) => p.parentIds.includes(person.id));
-      for (const child of children) {
-        relatedNames.push(`${child.firstName} ${child.lastName}`.trim());
-      }
-      const eventHints = [person.occupation, person.birthPlace, person.deathPlace]
-        .map((x) => (x || '').trim())
-        .filter((x) => x.length >= 3);
+      const payloadProfile = buildDiscoveryProfilePayload(person, {
+        allPeople,
+        marriages,
+        burials,
+        militaryRecords,
+        milestones,
+        estates,
+        residences,
+      });
 
-      const payloadProfile = {
-        id: person.id,
-        firstName: person.firstName,
-        lastName: person.lastName,
-        maidenName: person.maidenName,
-        birthDate: person.birthDate,
-        deathDate: person.deathDate,
-        birthPlace: person.birthPlace,
-        deathPlace: person.deathPlace,
-        relatedNames: Array.from(new Set(relatedNames)).filter(Boolean),
-        eventHints: Array.from(new Set(eventHints)),
-      };
+      const summaryParts: string[] = [];
+      if (payloadProfile.alternateNames.length > 0) {
+        summaryParts.push(`${payloadProfile.alternateNames.length} alt. name${payloadProfile.alternateNames.length === 1 ? '' : 's'}`);
+      }
+      if (payloadProfile.placesOfResidence.length > 0) {
+        summaryParts.push(`${payloadProfile.placesOfResidence.length} residence${payloadProfile.placesOfResidence.length === 1 ? '' : 's'}`);
+      }
+      if (payloadProfile.parentNames.length > 0) {
+        summaryParts.push(`${payloadProfile.parentNames.length} parent${payloadProfile.parentNames.length === 1 ? '' : 's'}`);
+      }
+      if (payloadProfile.spouseNames.length > 0) {
+        summaryParts.push(`${payloadProfile.spouseNames.length} spouse${payloadProfile.spouseNames.length === 1 ? '' : 's'}`);
+      }
+      if (payloadProfile.childrenNames.length > 0) {
+        summaryParts.push(`${payloadProfile.childrenNames.length} child${payloadProfile.childrenNames.length === 1 ? '' : 'ren'}`);
+      }
+      if (payloadProfile.otherRelationships.length > 0) {
+        summaryParts.push(`${payloadProfile.otherRelationships.length} other relative${payloadProfile.otherRelationships.length === 1 ? '' : 's'}`);
+      }
+      setSupaSearchedSummary(summaryParts.join(' · '));
 
-      const res = await fetch('/api/historical-db/match', {
+      // Check database connectivity honestly before matching
+      const status = await apiFetchJson<HistoricalDbStatus>('/api/historical-db/status').catch(() => null);
+      if (status && (!status.configured || !status.schemaReady)) {
+        setSupaMatches([]);
+        setSupaDbWarning(
+          !status.configured
+            ? 'No connected historical records database is configured yet. Connect your PostgreSQL archive credentials to search actual indexed records.'
+            : 'The historical records database schema is not initialized yet. Run the database migrations before searching.'
+        );
+        return;
+      }
+
+      const data = await apiFetchJson<{
+        results?: Array<{ profileId: string; matches: ProfileMatchItem[] }>;
+        note?: string;
+      }>('/api/historical-db/match', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profiles: [payloadProfile] }),
       });
-      const data = await safeReadJson<{
-        error?: string;
-        results?: Array<{ profileId: string; matches: any[] }>;
-        note?: string;
-      }>(res, 'Could not query Supabase historical records.');
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Could not query Supabase historical records.');
+
+      const group = data.results?.[0];
+      const found = group?.matches || [];
+      setSupaMatches(found);
+      setSupaMatchNote(data.note || '');
+      if (found.length === 0) {
+        setStatusMsg(
+          status && status.totalRecords === 0
+            ? 'The connected historical database currently has 0 indexed records.'
+            : 'No matching historical records found for this person in the connected database.'
+        );
       } else {
-        const group = data.results?.[0];
-        setSupaMatches(group?.matches || []);
-        setSupaMatchNote(data.note || '');
-        if ((group?.matches || []).length === 0) {
-          setStatusMsg('No matching historical records found in Supabase database for this person.');
-        } else {
-          setStatusMsg(`Found ${(group?.matches || []).length} historical match(es). Review and approve before citing (no auto-merging).`);
-        }
+        setStatusMsg(
+          `Found ${found.length} possible historical match${found.length === 1 ? '' : 'es'}. Review details and conflicts before saving (tree is never auto-changed).`
+        );
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error querying Supabase records.');
+      const msg = err instanceof Error ? err.message : 'Unable to search connected historical records.';
+      setSupaMatches([]);
+      if (/not configured|503/i.test(msg)) {
+        setSupaDbWarning(msg);
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setSupaMatching(false);
     }
   };
 
-  const handleCiteSupabaseRecordToPerson = async (m: { record: any; confidenceLevel: string; score: number; evidence: string[] }) => {
+  const handleCiteSupabaseRecordToPerson = async (m: ProfileMatchItem) => {
     if (!person || !canEdit || busyHintKey) return;
     const recordId = m.record.id;
-    const citId = makeDocId('cit');
-    setBusyHintKey(recordId);
+    setBusyHintKey(`save:${recordId}`);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const batch = writeBatch(db);
-      const sourceTitle = m.record.source_title || m.record.full_name || 'Supabase Historical Record';
-      const sourceUrl = normalizeUrl(m.record.source_url || '');
-      const recordType = (m.record.module_type || 'Historical Record').toUpperCase();
-      const confidence: CitationConfidence = m.confidenceLevel === 'high' ? 'primary' : 'secondary';
-      const evidenceText = `Supabase Archive Match (${m.score}% match, ${m.confidenceLevel} confidence): ${m.evidence?.join(' · ') || ''}`;
-
-      batch.set(doc(db, 'trees', treeId, 'citations', citId), {
-        id: citId,
+      await saveHistoricalRecordAsCitation({
         treeId,
+        userId,
         personId: person.id,
-        title: sourceTitle.slice(0, MAX_LENGTHS.citationTitle),
-        repository: 'Supabase Historical Records Database',
-        recordType: recordType.slice(0, MAX_LENGTHS.recordType),
-        url: sourceUrl,
-        confidence,
-        notes: evidenceText.slice(0, MAX_LENGTHS.notes),
-        createdBy: userId,
-        createdAt: serverTimestamp(),
+        match: m,
       });
-
-      await batch.commit();
-      setStatusMsg('Historical record cited and attached to person profile (family tree not auto-changed).');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `trees/${treeId}/citations/${citId}`);
+      setLocalSavedSupaIds((prev) => new Set(prev).add(recordId));
+      onLogActivity?.('citation_saved', `Saved historical record "${m.record.source_title || m.record.full_name}" as a citation for ${person.firstName} ${person.lastName}.`, person.id);
+      setStatusMsg('Historical record saved to Sources. Your family tree profile was not automatically changed.');
+    } catch {
+      setErrorMsg('Unable to save this record citation.');
     } finally {
       setBusyHintKey(null);
     }
   };
 
-  const handleDismissSupabaseMatch = (recordId: string) => {
-    setDismissedSupaRecordIds((prev) => new Set(prev).add(recordId));
-    setStatusMsg('Historical match dismissed.');
+  const handleDismissSupabaseMatch = async (m: ProfileMatchItem) => {
+    if (!person || busyHintKey) return;
+    const recordId = m.record.id;
+    if (!canEdit) {
+      setLocalDismissedSupaIds((prev) => new Set(prev).add(recordId));
+      setStatusMsg('Match hidden for this session.');
+      return;
+    }
+    setBusyHintKey(`dismiss:${recordId}`);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await dismissHistoricalMatch({
+        treeId,
+        userId,
+        personId: person.id,
+        match: m,
+        existingHints: hints,
+      });
+      setLocalDismissedSupaIds((prev) => new Set(prev).add(recordId));
+      setStatusMsg('Historical match dismissed and saved to your review history.');
+    } catch {
+      setErrorMsg('Unable to persist dismissed match.');
+    } finally {
+      setBusyHintKey(null);
+    }
+  };
+
+  const handleRequestReviewSupabaseMatch = async (m: ProfileMatchItem) => {
+    if (!person || !canEdit || busyHintKey) return;
+    const recordId = m.record.id;
+    setBusyHintKey(`review:${recordId}`);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await requestHistoricalMatchReview({
+        treeId,
+        userId,
+        personId: person.id,
+        personName: `${person.firstName} ${person.lastName}`.trim(),
+        match: m,
+      });
+      setLocalReviewSupaIds((prev) => new Set(prev).add(recordId));
+      onLogActivity?.('review_requested', `Requested review of historical match "${m.record.full_name}" for ${person.firstName} ${person.lastName}.`, person.id);
+      setStatusMsg('Review request added to To-Do tasks. No changes were made to the family tree.');
+    } catch {
+      setErrorMsg('Unable to create a review request task.');
+    } finally {
+      setBusyHintKey(null);
+    }
   };
 
   const loadMarriageFieldsForSpouse = (currentPersonId: string | undefined, selectedSpouseId: string) => {
@@ -399,6 +482,15 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
     setShowAddCitation(false);
     setHintSearchResults([]);
     setMergedCandidateKeys(new Set());
+    setSupaMatches([]);
+    setSupaHasSearched(false);
+    setSupaDbWarning(null);
+    setSupaMatchNote('');
+    setSupaSearchedSummary('');
+    setShowDismissedSupa(false);
+    setLocalDismissedSupaIds(new Set());
+    setLocalSavedSupaIds(new Set());
+    setLocalReviewSupaIds(new Set());
     setBusyHintKey(null);
 
     if (isCreatingNew) {
@@ -1741,6 +1833,24 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
           )}
         </div>
       </div>
+
+      {/* Prominent Find Historical Records bar — visible immediately when opening a person */}
+      {!isCreatingNew && person && (
+        <div className="px-5 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+            Search connected historical records using family relationships &amp; places. Never auto-merges.
+          </p>
+          <button
+            type="button"
+            disabled={supaMatching}
+            onClick={() => void handleRunSupabasePersonMatch()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 cursor-pointer shadow-xs shrink-0"
+          >
+            {supaMatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {supaMatching ? 'Searching...' : 'Find Historical Records'}
+          </button>
+        </div>
+      )}
 
       {/* Sub-Tabs (Hidden when creating new) */}
       {!isCreatingNew && (
@@ -3170,12 +3280,12 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
               </div>
             )}
 
-            {/* Supabase Historical Records Database Discovery (Step 7) */}
+            {/* Connected Historical Records Database Discovery (Step 7) */}
             <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/70 to-teal-50/30 dark:from-emerald-950/30 dark:to-teal-950/10 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-serif font-semibold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                   <Database className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                  Find Historical Records (Supabase Database)
+                  Historical Record Discovery
                 </p>
                 <button
                   type="button"
@@ -3188,92 +3298,241 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                 </button>
               </div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Search the 12-module historical archive using {person.firstName}&apos;s name, dates, places, parents, spouse, and children. Uncertain identities are never auto-merged; review evidence and click Cite to Profile.
+                Searches connected historical records using {person.firstName}&apos;s name, alternate names, birth/death dates, places of residence, parents, spouses, known children, and other documented family relationships. Nothing is ever changed or merged automatically.
               </p>
+
+              {supaSearchedSummary && (
+                <p className="text-[11px] text-emerald-900/75 dark:text-emerald-300/80">
+                  Context included: {supaSearchedSummary}
+                </p>
+              )}
+
+              {supaDbWarning && (
+                <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>{supaDbWarning}</span>
+                </div>
+              )}
 
               {supaMatchNote && (
                 <p className="text-[11px] text-zinc-500 italic">{supaMatchNote}</p>
               )}
 
-              {supaMatches.filter((m) => !dismissedSupaRecordIds.has(m.record.id)).length > 0 && (
-                <div className="space-y-2.5 pt-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-900 dark:text-emerald-300">
-                    Possible Historical Matches ({supaMatches.filter((m) => !dismissedSupaRecordIds.has(m.record.id)).length})
-                  </p>
-                  {supaMatches
-                    .filter((m) => !dismissedSupaRecordIds.has(m.record.id))
-                    .map((m) => {
-                      const isBusy = busyHintKey === m.record.id;
+              {supaHasSearched && !supaMatching && !supaDbWarning && supaMatches.length === 0 && (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 py-1">
+                  No matching historical records were returned from the connected database.
+                </p>
+              )}
+
+              {(() => {
+                const enriched = supaMatches.map((m) => ({
+                  m,
+                  dismissed:
+                    localDismissedSupaIds.has(m.record.id) ||
+                    isRecordDismissedForPerson(person.id, m.record.id, hints),
+                  saved:
+                    localSavedSupaIds.has(m.record.id) ||
+                    isRecordSavedForPerson(person.id, m.record.id, citations),
+                  reviewRequested:
+                    localReviewSupaIds.has(m.record.id) ||
+                    isRecordReviewRequestedForPerson(person.id, m.record.id, tasks),
+                }));
+                const visibleMatches = showDismissedSupa
+                  ? enriched
+                  : enriched.filter((x) => !x.dismissed);
+                const dismissedCount = enriched.filter((x) => x.dismissed).length;
+
+                if (enriched.length === 0) return null;
+
+                return (
+                  <div className="space-y-2.5 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-900 dark:text-emerald-300">
+                        Possible Historical Matches ({visibleMatches.length})
+                      </p>
+                      {dismissedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowDismissedSupa((prev) => !prev)}
+                          className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                        >
+                          <EyeOff className="w-3 h-3" />
+                          {showDismissedSupa ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`}
+                        </button>
+                      )}
+                    </div>
+
+                    {visibleMatches.map(({ m, dismissed, saved, reviewRequested }) => {
+                      const isSaving = busyHintKey === `save:${m.record.id}`;
+                      const isDismissing = busyHintKey === `dismiss:${m.record.id}`;
+                      const isReviewing = busyHintKey === `review:${m.record.id}`;
+                      const anyBusy = isSaving || isDismissing || isReviewing;
+                      const conflicts = m.differences || [];
+                      const sourceName =
+                        m.record.source_title ||
+                        m.record.collection_title ||
+                        m.record.repository_name ||
+                        moduleLabel(m.record.module_type);
+
                       return (
                         <div
                           key={m.record.id}
-                          className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-2 shadow-xs"
+                          className={`p-3 rounded-lg border bg-white dark:bg-zinc-900 space-y-2 shadow-xs ${
+                            dismissed
+                              ? 'border-zinc-200/70 dark:border-zinc-800 opacity-65'
+                              : conflicts.length > 0
+                              ? 'border-amber-200 dark:border-amber-900/60'
+                              : 'border-zinc-200 dark:border-zinc-800'
+                          }`}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div>
+                            <div className="min-w-0">
                               <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                                 {m.record.full_name}
+                                {m.record.original_name && m.record.original_name !== m.record.full_name && (
+                                  <span className="font-normal text-zinc-500 ml-1">
+                                    ({m.record.original_name})
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {sourceName} · {moduleLabel(m.record.module_type)}
                               </p>
                               <p className="text-[11px] text-zinc-500">
-                                {m.record.module_type?.toUpperCase()} · {m.record.birth_date || '?'} – {m.record.death_date || '?'} ({m.record.birth_place || 'Location unknown'})
+                                {m.record.birth_date || m.record.birth_year || '?'} –{' '}
+                                {m.record.death_date || m.record.death_year || '?'}
+                                {(m.record.birth_place || m.record.event_location)
+                                  ? ` · ${m.record.birth_place || m.record.event_location}`
+                                  : ''}
                               </p>
                             </div>
-                            <span className={`px-2 py-0.5 text-[10px] font-medium rounded uppercase tracking-wide shrink-0 ${
-                              m.confidenceLevel === 'high' ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-300' :
-                              m.confidenceLevel === 'moderate' ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-300' :
-                              'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-                            }`}>
-                              {m.confidenceLevel} ({m.score}%)
+                            <span
+                              className={`px-2 py-0.5 text-[10px] font-medium rounded uppercase tracking-wide shrink-0 ${
+                                m.confidenceLevel === 'high'
+                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-300'
+                                  : m.confidenceLevel === 'moderate'
+                                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-300'
+                                  : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                              }`}
+                            >
+                              {m.confidenceLevel} · {m.score}%
                             </span>
                           </div>
 
-                          <ul className="list-disc list-inside text-[11px] text-zinc-600 dark:text-zinc-400 space-y-0.5">
-                            {m.evidence.map((ev, i) => (
-                              <li key={i}>{ev}</li>
-                            ))}
-                          </ul>
+                          {/* Matching Details */}
+                          {m.evidence.length > 0 && (
+                            <div className="space-y-0.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-400">
+                                Matching Details
+                              </p>
+                              <ul className="list-disc list-inside text-[11px] text-zinc-600 dark:text-zinc-300 space-y-0.5">
+                                {m.evidence.map((ev, i) => (
+                                  <li key={i}>{ev}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          {/* Differences / Conflicts */}
+                          {conflicts.length > 0 ? (
+                            <div className="p-2 rounded-md bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 space-y-0.5">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                                <AlertTriangle className="w-3 h-3" />
+                                Differences &amp; Conflicts ({conflicts.length})
+                              </p>
+                              <ul className="list-disc list-inside text-[11px] text-amber-900 dark:text-amber-200/90 space-y-0.5">
+                                {conflicts.map((cf, i) => (
+                                  <li key={i}>{cf}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                              No conflicts detected between available fields.
+                            </p>
+                          )}
+
+                          {/* Status badges */}
+                          {(saved || reviewRequested || dismissed) && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium">
+                              {saved && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                  Saved to Sources
+                                </span>
+                              )}
+                              {reviewRequested && (
+                                <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 dark:bg-blue-900/40 dark:text-blue-300">
+                                  Review Requested
+                                </span>
+                              )}
+                              {dismissed && (
+                                <span className="px-2 py-0.5 rounded bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                                  Dismissed
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Link & Actions */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
                             {m.record.source_url && isSafeHttpUrl(m.record.source_url) ? (
                               <a
                                 href={m.record.source_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] text-emerald-800 dark:text-emerald-400 hover:underline"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800 dark:text-emerald-400 hover:underline"
                               >
-                                {m.record.source_title || 'Original Source'}
+                                View Original Record
                                 <ExternalLink className="w-2.5 h-2.5" />
                               </a>
                             ) : (
-                              <span className="text-[11px] text-zinc-400">{m.record.source_title || 'Archival Record'}</span>
+                              <span className="text-[11px] text-zinc-400">
+                                {m.record.reference_code ? `Ref: ${m.record.reference_code}` : 'No external link provided'}
+                              </span>
                             )}
 
-                            {canEdit && (
-                              <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {canEdit && (
                                 <button
                                   type="button"
-                                  disabled={isBusy}
+                                  disabled={anyBusy || saved}
                                   onClick={() => void handleCiteSupabaseRecordToPerson(m)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-emerald-900 text-white dark:bg-emerald-600 hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
                                 >
-                                  {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                                  Cite to Profile
+                                  {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <BookmarkPlus className="w-3 h-3" />}
+                                  {saved ? 'Saved' : 'Save Record'}
                                 </button>
+                              )}
+                              {canEdit && !reviewRequested && (
                                 <button
                                   type="button"
-                                  onClick={() => handleDismissSupabaseMatch(m.record.id)}
-                                  className="px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                                  disabled={anyBusy}
+                                  onClick={() => void handleRequestReviewSupabaseMatch(m)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-50 cursor-pointer"
                                 >
+                                  {isReviewing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Flag className="w-3 h-3" />}
+                                  Request Review
+                                </button>
+                              )}
+                              {!dismissed && (
+                                <button
+                                  type="button"
+                                  disabled={anyBusy}
+                                  onClick={() => void handleDismissSupabaseMatch(m)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                                >
+                                  {isDismissing && <Loader2 className="w-3 h-3 animate-spin" />}
                                   Dismiss
                                 </button>
-                              </div>
-                            )}
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
                     })}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="p-3.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 space-y-2.5">

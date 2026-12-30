@@ -1432,6 +1432,7 @@ function AppShell() {
                     interviews={interviews}
                     milestones={milestones}
                     estates={estates}
+                    residences={residences}
                     canEdit={canEdit}
                     initialRelationSeed={relationSeed}
                     isCreatingNew={isCreatingPerson}
@@ -1555,6 +1556,15 @@ function AppShell() {
             userName={firebaseUser.displayName || 'Family Historian'}
             activeTree={activeTree}
             people={people}
+            marriages={marriages}
+            hints={hints}
+            citations={citations}
+            tasks={tasks}
+            burials={burials}
+            militaryRecords={militaryRecords}
+            milestones={milestones}
+            estates={estates}
+            residences={residences}
             canEdit={canEdit}
             initialQuery={archiveInitialQuery}
             initialCategory={archiveCategory}
