@@ -1,4 +1,7 @@
+import 'dotenv/config';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -20,9 +23,9 @@ import {
   saveFamilySearchSession,
   updateFamilySearchSessionUser,
   type FamilySearchUserSummary,
-} from './server/oauthHelpers';
-import { registerFamilySearchDiscoveryRoutes } from './server/familySearchDiscoveryRoutes';
-import { registerSupabaseArchiveRoutes } from './server/supabaseArchiveRoutes';
+} from './server/oauthHelpers.ts';
+import { registerFamilySearchDiscoveryRoutes } from './server/familySearchDiscoveryRoutes.ts';
+import { registerSupabaseArchiveRoutes } from './server/supabaseArchiveRoutes.ts';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -5089,3 +5092,30 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
 
   return app;
 }
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const port = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+const app = createApp();
+
+if (!isProduction) {
+  const { createServer: createViteServer } = await import('vite');
+  const vite = await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'spa',
+  });
+  app.use(vite.middlewares);
+} else {
+  const distDir = path.resolve(__dirname, 'dist');
+  app.use(express.static(distDir));
+  app.get('*', (_req: express.Request, res: express.Response) => {
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+app.listen(port, '0.0.0.0', () => {
+  console.log(`Heritage Ledger server running on http://0.0.0.0:${port}`);
+});
+
+export default app;

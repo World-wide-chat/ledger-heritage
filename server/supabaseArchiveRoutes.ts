@@ -1,7 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Express, Request, Response } from 'express';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import firebaseConfig from '../firebase-applet-config.json';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const firebaseConfig = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, '../firebase-applet-config.json'), 'utf8')
+);
+
 import {
   compareRecordWithProfile,
   computeRecordDedupeHash,
@@ -14,18 +23,18 @@ import {
   soundex,
   type ProfileQueryInput,
   type RecordCandidateRow,
-} from './genealogyMatching';
-import { registerSourceConnectorRoutes } from './sourceConnectorRoutes';
-import { registerMediaArchiveRoutes } from './mediaArchiveRoutes';
-import { registerInternationalRoutes } from './internationalRoutes';
-import { registerCommunityContributionRoutes } from './communityContributionRoutes';
+} from './genealogyMatching.ts';
+import { registerSourceConnectorRoutes } from './sourceConnectorRoutes.ts';
+import { registerMediaArchiveRoutes } from './mediaArchiveRoutes.ts';
+import { registerInternationalRoutes } from './internationalRoutes.ts';
+import { registerCommunityContributionRoutes } from './communityContributionRoutes.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
   resolveHistoricalLocation,
   VALID_WORLD_REGION_SET,
   type WorldRegionId,
-} from './internationalGenealogy';
+} from './internationalGenealogy.ts';
 
 export type HistoricalModuleType =
   | 'ancestor'

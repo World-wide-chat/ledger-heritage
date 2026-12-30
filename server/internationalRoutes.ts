@@ -11,8 +11,8 @@ import {
   WORLD_REGIONS,
   type InstitutionType,
   type WorldRegionId,
-} from './internationalGenealogy';
-import { CANONICAL_SOURCES } from './sourceConnectorRoutes';
+} from './internationalGenealogy.ts';
+import { CANONICAL_SOURCES } from './sourceConnectorRoutes.ts';
 
 export interface InternationalCatalogEntry {
   providerKey: string;

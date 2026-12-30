@@ -7,7 +7,7 @@ import {
   redactLivingRecord,
   soundex,
   type RecordCandidateRow,
-} from './genealogyMatching';
+} from './genealogyMatching.ts';
 
 export type DocumentCategory =
   | 'photograph'

@@ -8,7 +8,7 @@ import {
   isLikelyLiving,
   normalizeText,
   soundex,
-} from './genealogyMatching';
+} from './genealogyMatching.ts';
 
 export type WorldwideSourceCategory =
   | 'census_population'

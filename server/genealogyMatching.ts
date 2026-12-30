@@ -3,7 +3,7 @@ import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
   normalizeInternationalText,
-} from './internationalGenealogy';
+} from './internationalGenealogy.ts';
 
 // Common historical English / European given-name variants & spelling equivalences
 const NAME_EQUIVALENTS: Record<string, string[]> = {

@@ -7,7 +7,7 @@ import {
   isAllowedRequestOrigin,
   parseCookies,
   type FamilySearchSessionEntry,
-} from './oauthHelpers';
+} from './oauthHelpers.ts';
 
 const SAFE_ID_RE = /^[A-Za-z0-9._-]+$/;
 const SAFE_FS_HOST_RE = /(?:^|\.)(?:familysearch\.org|fscdn\.org)$/i;
