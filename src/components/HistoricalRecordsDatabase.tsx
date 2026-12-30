@@ -59,7 +59,7 @@ import {
   requestHistoricalMatchReview,
   saveHistoricalRecordAsCitation,
 } from '../lib/recordDiscovery';
-import { AdminCollectionImporter } from './AdminCollectionImporter';
+import { MasterAdminDashboard } from './MasterAdminDashboard';
 import { HistoricalDocumentsArchive } from './HistoricalDocumentsArchive';
 import { InternationalGenealogyHub } from './InternationalGenealogyHub';
 import { CommunityContributionCenter } from './CommunityContributionCenter';
@@ -2286,7 +2286,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               )}
             </div>
           ) : (
-            <AdminCollectionImporter
+            <MasterAdminDashboard
               adminData={adminData}
               adminLoading={adminLoading}
               migrationVersion={status?.migrationVersion || null}
@@ -2296,6 +2296,8 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               onStatusRefresh={loadStatus}
               onBannerError={setBannerError}
               onBannerNotice={setBannerNotice}
+              userId={userId}
+              treeId={treeId}
             />
           )}
         </div>

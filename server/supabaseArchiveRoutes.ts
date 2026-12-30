@@ -35,6 +35,7 @@ import { registerSourceConnectorRoutes } from './sourceConnectorRoutes.ts';
 import { registerMediaArchiveRoutes } from './mediaArchiveRoutes.ts';
 import { registerInternationalRoutes } from './internationalRoutes.ts';
 import { registerCommunityContributionRoutes } from './communityContributionRoutes.ts';
+import { registerMasterAdminRoutes } from './masterAdminRoutes.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -3076,13 +3077,16 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     const { supabase, user } = ctx;
 
     try {
-      const [migrations, repositories, collections, records, citations, importJobs] = await Promise.all([
+      const [migrations, repositories, collections, records, citations, importJobs, apiIntegrations, duplicates, contributions] = await Promise.all([
         supabase.from('schema_migrations').select('*'),
         supabase.from('archive_repositories').select('*').limit(1000),
         supabase.from('historical_collections').select('*').limit(1000),
         supabase.from('historical_records').select('*').limit(5000),
         supabase.from('source_citations').select('*').limit(5000),
         supabase.from('import_jobs').select('*').order('started_at', { ascending: false }).limit(500),
+        supabase.from('api_integrations').select('provider_key, display_name, base_url, documentation_url, auth_env_var, enabled, country, region, access_method, terms_and_licensing, notes').limit(500),
+        supabase.from('record_duplicates').select('*').limit(1000),
+        supabase.from('historical_contributions').select('id, contributor_user_id, contributor_name, module_type, full_name, birth_date, death_date, source_title, original_location, description, licensing_info, status, published_record_id, created_at').limit(1000),
       ]);
 
       await writeAuditLog(supabase, user, 'export_backup', 'database', null, {
@@ -3090,6 +3094,7 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
       });
 
       const snapshot = {
+        formatVersion: 'heritage-ledger-backup-v2',
         exportedAt: new Date().toISOString(),
         exportedBy: user.email || user.uid,
         schemaMigrations: migrations.data || [],
@@ -3098,6 +3103,9 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         records: records.data || [],
         citations: citations.data || [],
         importJobs: importJobs.data || [],
+        apiIntegrations: apiIntegrations.data || [],
+        recordDuplicates: duplicates.data || [],
+        contributions: contributions.error ? [] : (contributions.data || []),
       };
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3161,6 +3169,18 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     isAdminUser,
     requireAdmin,
     writeAuditLog,
+    cleanStr,
+    cleanNullableStr,
+    cleanSafeUrl,
+  });
+
+  // 19. Step 9 Master Database Administration
+  registerMasterAdminRoutes(app, {
+    getSupabaseClient,
+    requireAdmin,
+    writeAuditLog,
+    isUuid,
+    isMissingColumnError,
     cleanStr,
     cleanNullableStr,
     cleanSafeUrl,
