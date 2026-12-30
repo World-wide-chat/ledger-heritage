@@ -21,6 +21,7 @@ import {
   updateFamilySearchSessionUser,
   type FamilySearchUserSummary,
 } from './server/oauthHelpers';
+import { registerFamilySearchDiscoveryRoutes } from './server/familySearchDiscoveryRoutes';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -4500,6 +4501,11 @@ export function createApp(options: { workerMode?: boolean } = {}) {
             : 'Failed to load FamilySearch ancestry.',
       });
     }
+  });
+
+  registerFamilySearchDiscoveryRoutes(app, {
+    workerMode: options.workerMode,
+    sessionCookieBase: fsSessionCookieBase,
   });
 
   // FamilySearch OAuth 2.0 logout - enforce strict Origin check on cookie mutation
