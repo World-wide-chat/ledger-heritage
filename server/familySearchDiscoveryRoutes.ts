@@ -121,13 +121,37 @@ async function forwardJsonRequest(
   }
 
   let body: string | undefined;
-  if (config.includeBody && req.body !== undefined) {
-    if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
-      res.status(400).json({ error: 'Request body must be a JSON object.' });
-      return;
+  if (config.includeBody) {
+    let parsedBody: unknown = req.body;
+    if (parsedBody === undefined) {
+      const jsonChunks: Buffer[] = [];
+      let jsonBytes = 0;
+      for await (const chunk of req) {
+        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+        jsonBytes += buf.length;
+        if (jsonBytes > 2 * 1024 * 1024) {
+          res.status(413).json({ error: 'JSON request payload exceeds 2MB limit.' });
+          return;
+        }
+        jsonChunks.push(buf);
+      }
+      if (jsonBytes > 0) {
+        try {
+          parsedBody = JSON.parse(Buffer.concat(jsonChunks).toString('utf8'));
+        } catch {
+          res.status(400).json({ error: 'Invalid JSON request body.' });
+          return;
+        }
+      }
     }
-    headers['Content-Type'] = config.contentType ?? FS_JSON_CONTENT_TYPE;
-    body = JSON.stringify(req.body);
+    if (parsedBody !== undefined) {
+      if (typeof parsedBody !== 'object' || parsedBody === null || Array.isArray(parsedBody)) {
+        res.status(400).json({ error: 'Request body must be a JSON object.' });
+        return;
+      }
+      headers['Content-Type'] = config.contentType ?? FS_JSON_CONTENT_TYPE;
+      body = JSON.stringify(parsedBody);
+    }
   }
 
   try {
@@ -905,6 +929,18 @@ export function registerFamilySearchDiscoveryRoutes(
       method: 'GET',
       upstreamPath: '/platform/collection',
       errorLabel: 'platform collection discovery',
+    });
+  });
+
+  app.post('/api/familysearch/names/segments', async (req, res) => {
+    await forwardJsonRequest(req, res, opts, {
+      method: 'POST',
+      upstreamPath: '/platform/names/segments',
+      contentType: GEDCOMX_JSON_CONTENT_TYPE,
+      includeBody: true,
+      requireOrigin: true,
+      emptyOkPayload: { ok: true },
+      errorLabel: 'name segments',
     });
   });
 }
