@@ -5,11 +5,18 @@ import type { Express, Request, Response } from 'express';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, '../firebase-applet-config.json'), 'utf8')
-);
+const serverDir =
+  typeof import.meta?.url === 'string' && import.meta.url
+    ? path.dirname(fileURLToPath(import.meta.url))
+    : process.cwd();
+const firebaseConfigPath = [
+  path.resolve(serverDir, '../firebase-applet-config.json'),
+  path.resolve(serverDir, 'firebase-applet-config.json'),
+  path.resolve(process.cwd(), 'firebase-applet-config.json'),
+].find((p) => fs.existsSync(p));
+const firebaseConfig = firebaseConfigPath
+  ? JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'))
+  : { projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '' };
 
 import {
   compareRecordWithProfile,
