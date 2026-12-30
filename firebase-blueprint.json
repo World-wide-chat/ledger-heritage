@@ -693,6 +693,31 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "treeId", "name", "placeType", "linkedPersonIds", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ArchiveRecord": {
+      "title": "ArchiveRecord",
+      "description": "User-owned or publicly shared historical genealogy record indexed in Heritage Ledger's searchable archive database.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isPublic": { "type": "boolean" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "recordType": { "type": "string", "enum": ["census", "birth", "marriage", "death", "military", "newspaper", "immigration", "directory", "probate", "other"] },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "eventYear": { "type": "number", "minimum": 1000, "maximum": 2100 },
+        "location": { "type": "string", "maxLength": 160 },
+        "collectionTitle": { "type": "string", "maxLength": 200 },
+        "repository": { "type": "string", "maxLength": 160 },
+        "referenceCode": { "type": "string", "maxLength": 120 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "transcript": { "type": "string", "maxLength": 6000 },
+        "linkedNames": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "tags": { "type": "array", "maxItems": 15, "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "isPublic", "fullName", "recordType", "linkedNames", "tags", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -839,6 +864,10 @@
     "/dnaChats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/DnaChatMessage" },
       "description": "Chat messages within a DNA match conversation."
+    },
+    "/archiveRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/ArchiveRecord" },
+      "description": "Searchable historical records archive supporting private drafts and publicly shared records."
     }
   }
 }

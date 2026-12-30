@@ -709,6 +709,32 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidArchiveRecord(data, recordId) {
+      return data.keys().hasAll(['id', 'ownerId', 'isPublic', 'fullName', 'recordType', 'linkedNames', 'tags', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
+          'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
+          'transcript', 'linkedNames', 'tags', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && isValidId(data.ownerId)
+        && data.isPublic is bool
+        && isBoundedString(data.fullName, 1, 160)
+        && data.recordType in ['census', 'birth', 'marriage', 'death', 'military', 'newspaper', 'immigration', 'directory', 'probate', 'other']
+        && (!('eventDate' in data) || isBoundedString(data.eventDate, 0, 60))
+        && (!('eventYear' in data) || (data.eventYear is number && data.eventYear >= 1000 && data.eventYear <= 2100))
+        && (!('location' in data) || isBoundedString(data.location, 0, 160))
+        && (!('collectionTitle' in data) || isBoundedString(data.collectionTitle, 0, 200))
+        && (!('repository' in data) || isBoundedString(data.repository, 0, 160))
+        && (!('referenceCode' in data) || isBoundedString(data.referenceCode, 0, 120))
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && isStringList(data.linkedNames, 20)
+        && isStringList(data.tags, 15)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Private User Profiles (PII Isolated)
@@ -1760,6 +1786,35 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if false;
       }
+    }
+
+    // 5. Historical Records Archive Database (Private Drafts & Publicly Searchable Records)
+    match /archiveRecords/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && (existing().isPublic == true || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isValidId(recordId)
+        && isVerifiedUser()
+        && isValidArchiveRecord(incoming(), recordId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidArchiveRecord(incoming(), recordId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
+          'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
+          'transcript', 'linkedNames', 'tags', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(recordId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
     }
   }
 }

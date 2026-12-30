@@ -65,6 +65,14 @@ export const MAX_LENGTHS = {
   petStory: 2000,
   landmarkName: 140,
   landmarkStory: 2500,
+  archiveFullName: 160,
+  archiveEventDate: 60,
+  archiveLocation: 160,
+  archiveCollectionTitle: 200,
+  archiveRepository: 160,
+  archiveReferenceCode: 120,
+  archiveSourceUrl: 500,
+  archiveTranscript: 6000,
 } as const;
 
 export type Gender = 'male' | 'female' | 'other' | 'unknown';
@@ -703,3 +711,36 @@ export interface FamilyLandmark {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type ArchiveRecordType =
+  | 'census'
+  | 'birth'
+  | 'marriage'
+  | 'death'
+  | 'military'
+  | 'newspaper'
+  | 'immigration'
+  | 'directory'
+  | 'probate'
+  | 'other';
+
+export interface ArchiveRecord {
+  id: string;
+  ownerId: string;
+  isPublic: boolean;
+  fullName: string;
+  recordType: ArchiveRecordType;
+  eventDate?: string;
+  eventYear?: number;
+  location?: string;
+  collectionTitle?: string;
+  repository?: string;
+  referenceCode?: string;
+  sourceUrl?: string;
+  transcript?: string;
+  linkedNames: string[];
+  tags: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
