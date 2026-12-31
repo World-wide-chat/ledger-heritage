@@ -1,3 +1,4 @@
+import { triggerAndroidSafeDownload } from './downloadUtils';
 import type { Citation, FamilyTree, Marriage, Person } from '../types';
 
 function formatGedcomSex(gender: Person['gender']): string {
@@ -12,6 +13,9 @@ function sanitizeLine(val?: string): string {
 
 export interface GedcomExportOptions {
   maskLiving?: boolean;
+  excludeLiving?: boolean;
+  selectedPersonIds?: string[];
+  filenamePrefix?: string;
 }
 
 function getMaskedGedcomName(p: Person, maskLiving: boolean): { first: string; last: string } {
@@ -30,6 +34,24 @@ export function generateGedcomContent(
   options?: GedcomExportOptions
 ): string {
   const maskLiving = Boolean(options?.maskLiving);
+  const excludeLiving = Boolean(options?.excludeLiving);
+  const selectedSet =
+    options?.selectedPersonIds && options.selectedPersonIds.length > 0
+      ? new Set(options.selectedPersonIds)
+      : null;
+
+  const scopedPeople = people.filter((p) => {
+    if (selectedSet && !selectedSet.has(p.id)) return false;
+    if (excludeLiving && p.isLiving) return false;
+    return true;
+  });
+
+  const scopedIds = new Set(scopedPeople.map((p) => p.id));
+  const scopedMarriages = marriages.filter(
+    (m) => scopedIds.has(m.spouseAId) && scopedIds.has(m.spouseBId)
+  );
+  const scopedCitations = citations.filter((c) => scopedIds.has(c.personId));
+
   const lines: string[] = [];
   const today = new Date().toISOString().slice(0, 10);
 
@@ -43,13 +65,19 @@ export function generateGedcomContent(
   lines.push('2 FORM LINEAGE-LINKED');
   lines.push('1 CHAR UTF-8');
   lines.push(
-    `1 NOTE ${sanitizeLine(tree.title)}${maskLiving ? ' (Living-person privacy mode enabled)' : ''}`
+    `1 NOTE ${sanitizeLine(tree.title)}${
+      excludeLiving
+        ? ' (Living people excluded)'
+        : maskLiving
+        ? ' (Living-person privacy mode enabled)'
+        : ''
+    }`
   );
 
   // Assign deterministic GEDCOM XREFs
   const personRefMap = new Map<string, string>();
   const personById = new Map<string, Person>();
-  people.forEach((p, idx) => {
+  scopedPeople.forEach((p, idx) => {
     personRefMap.set(p.id, `@I${idx + 1}@`);
     personById.set(p.id, p);
   });
@@ -76,7 +104,7 @@ export function generateGedcomContent(
 
   // Explicit marriages first
   const pairToFam = new Map<string, FamGroup>();
-  marriages.forEach((m) => {
+  scopedMarriages.forEach((m) => {
     const key = [m.spouseAId, m.spouseBId].sort().join('__');
     if (pairToFam.has(key)) return;
     const xref = `@F${families.length + 1}@`;
@@ -106,35 +134,38 @@ export function generateGedcomContent(
     addSpouseFam(m.spouseBId, xref);
   });
 
-  // Also capture spouseIds without explicit marriage docs and parent-child links
-  people.forEach((p) => {
-    p.spouseIds.forEach((spId) => {
-      const key = [p.id, spId].sort().join('__');
-      if (!pairToFam.has(key)) {
-        const sp = personById.get(spId);
-        const xref = `@F${families.length + 1}@`;
-        const fam: FamGroup = {
-          xref,
-          husbRef: personRefMap.get(p.id),
-          wifeRef: personRefMap.get(spId),
-          childRefs: [],
-          hasLivingSpouse: Boolean(p.isLiving || sp?.isLiving),
-        };
-        families.push(fam);
-        pairToFam.set(key, fam);
-        addSpouseFam(p.id, xref);
-        addSpouseFam(spId, xref);
-      }
-    });
+  // Also capture spouseIds without explicit marriage docs (strictly within scopedPeople)
+  scopedPeople.forEach((p) => {
+    p.spouseIds
+      .filter((spId) => scopedIds.has(spId))
+      .forEach((spId) => {
+        const key = [p.id, spId].sort().join('__');
+        if (!pairToFam.has(key)) {
+          const sp = personById.get(spId);
+          const xref = `@F${families.length + 1}@`;
+          const fam: FamGroup = {
+            xref,
+            husbRef: personRefMap.get(p.id),
+            wifeRef: personRefMap.get(spId),
+            childRefs: [],
+            hasLivingSpouse: Boolean(p.isLiving || sp?.isLiving),
+          };
+          families.push(fam);
+          pairToFam.set(key, fam);
+          addSpouseFam(p.id, xref);
+          addSpouseFam(spId, xref);
+        }
+      });
   });
 
-  // Attach children to parent family records
-  people.forEach((child) => {
-    if (child.parentIds.length === 0) return;
+  // Attach children to parent family records (strictly for parents inside scopedIds)
+  scopedPeople.forEach((child) => {
+    const validParents = child.parentIds.filter((pid) => scopedIds.has(pid)).slice(0, 2);
+    if (validParents.length === 0) return;
     const childRef = personRefMap.get(child.id);
     if (!childRef) return;
 
-    const sortedParents = [...child.parentIds].slice(0, 2).sort();
+    const sortedParents = [...validParents].sort();
     const pairKey =
       sortedParents.length === 2 ? sortedParents.join('__') : `${sortedParents[0]}__SINGLE`;
 
@@ -164,8 +195,8 @@ export function generateGedcomContent(
 
   // Citations as SOUR records (skip citations for living people when privacy mode is on)
   const exportableCitations = maskLiving
-    ? citations.filter((c) => !personById.get(c.personId)?.isLiving)
-    : citations;
+    ? scopedCitations.filter((c) => !personById.get(c.personId)?.isLiving)
+    : scopedCitations;
 
   const citationRefMap = new Map<string, string>();
   exportableCitations.forEach((c, idx) => {
@@ -173,7 +204,7 @@ export function generateGedcomContent(
   });
 
   // Emit INDI records
-  people.forEach((p) => {
+  scopedPeople.forEach((p) => {
     const xref = personRefMap.get(p.id)!;
     const isMasked = maskLiving && p.isLiving;
     const { first, last } = getMaskedGedcomName(p, maskLiving);
@@ -254,23 +285,35 @@ export function generateGedcomContent(
   return lines.join('\n');
 }
 
+export function buildGedcomBlob(
+  tree: FamilyTree,
+  people: Person[],
+  marriages: Marriage[],
+  citations: Citation[],
+  options?: GedcomExportOptions
+): { blob: Blob; filename: string; content: string } {
+  const ged = generateGedcomContent(tree, people, marriages, citations, options);
+  const blob = new Blob([ged], { type: 'text/plain;charset=utf-8' });
+  const slug =
+    (options?.filenamePrefix || tree.title)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'family-tree';
+  const suffix = options?.excludeLiving ? '-public' : options?.maskLiving ? '-private' : '';
+  return {
+    blob,
+    filename: `${slug}${suffix}.ged`,
+    content: ged,
+  };
+}
+
 export function downloadGedcom(
   tree: FamilyTree,
   people: Person[],
   marriages: Marriage[],
   citations: Citation[],
   options?: GedcomExportOptions
-): void {
-  const ged = generateGedcomContent(tree, people, marriages, citations, options);
-  const blob = new Blob([ged], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  const slug =
-    tree.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'family-tree';
-  a.download = `${slug}${options?.maskLiving ? '-private' : ''}.ged`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+): { filename: string; sizeBytes: number } {
+  const { blob, filename } = buildGedcomBlob(tree, people, marriages, citations, options);
+  return triggerAndroidSafeDownload(blob, filename);
 }

@@ -50,6 +50,7 @@ interface CollaborateAndExportModalProps {
   isOwner: boolean;
   onClose: () => void;
   onOpenImport: () => void;
+  onOpenReports?: () => void;
   onImportedTree?: (treeId: string) => void;
 }
 
@@ -66,6 +67,7 @@ export const CollaborateAndExportModal: React.FC<CollaborateAndExportModalProps>
   isOwner,
   onClose,
   onOpenImport,
+  onOpenReports,
   onImportedTree,
 }) => {
   const [members, setMembers] = useState<TreeMember[]>([]);
@@ -235,6 +237,24 @@ export const CollaborateAndExportModal: React.FC<CollaborateAndExportModalProps>
               </div>
               <BookOpen className="w-4 h-4 text-emerald-800 dark:text-emerald-400 shrink-0" />
             </button>
+
+            {onOpenReports && (
+              <button
+                type="button"
+                onClick={onOpenReports}
+                className="w-full flex items-center justify-between gap-3 p-4 rounded-xl border border-emerald-700/40 dark:border-emerald-500/40 bg-emerald-900 text-white dark:bg-emerald-700 hover:bg-emerald-800 dark:hover:bg-emerald-600 text-left transition-colors cursor-pointer"
+              >
+                <div>
+                  <p className="text-sm font-semibold">
+                    Professional Family History Reports Studio (9 Formats)
+                  </p>
+                  <p className="text-xs text-emerald-100/90 mt-0.5">
+                    Generate individual dossiers, family group sheets, pedigree &amp; descendant charts, timelines, photo plates, citations, or complete books
+                  </p>
+                </div>
+                <FileText className="w-4 h-4 shrink-0" />
+              </button>
+            )}
 
             <button
               type="button"

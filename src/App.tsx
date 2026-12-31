@@ -4,6 +4,7 @@ import {
   BookOpen,
   CreditCard,
   Download,
+  FileText,
   Globe,
   Loader2,
   Moon,
@@ -54,6 +55,8 @@ import { HealthCheckModal } from './components/HealthCheckModal';
 import { ParentSuggestionsModal } from './components/ParentSuggestionsModal';
 import { ActivityFeedModal } from './components/ActivityFeedModal';
 import { DeepSearchModal } from './components/DeepSearchModal';
+import { FamilyHistoryReportsModal } from './components/FamilyHistoryReportsModal';
+import type { ReportType } from './lib/familyReportsPdf';
 import { PublicCompliancePages, type PublicDocPage } from './components/PublicCompliancePages';
 import {
   PublicGenealogyDiscovery,
@@ -180,6 +183,8 @@ function AppShell() {
   const [showSuggestionsModal, setShowSuggestionsModal] = useState(false);
   const [showActivityModal, setShowActivityModal] = useState(false);
   const [showCollabExportModal, setShowCollabExportModal] = useState(false);
+  const [showReportsModal, setShowReportsModal] = useState(false);
+  const [reportsInitialType, setReportsInitialType] = useState<ReportType>('complete_book');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importDefaultMode, setImportDefaultMode] = useState<'new-tree' | 'merge-active'>('new-tree');
   const [membershipPortalTab, setMembershipPortalTab] = useState<MembershipPortalTab | null>(null);
@@ -338,6 +343,8 @@ function AppShell() {
       !showHealthModal &&
       !showSuggestionsModal &&
       !showActivityModal &&
+      !showCollabExportModal &&
+      !showReportsModal &&
       !membershipPortalTab
     )
       return;
@@ -348,6 +355,8 @@ function AppShell() {
         setShowHealthModal(false);
         setShowSuggestionsModal(false);
         setShowActivityModal(false);
+        setShowCollabExportModal(false);
+        setShowReportsModal(false);
         setMembershipPortalTab(null);
         setIsCreatingPerson(false);
         setRelationSeed(null);
@@ -361,6 +370,8 @@ function AppShell() {
     showHealthModal,
     showSuggestionsModal,
     showActivityModal,
+    showCollabExportModal,
+    showReportsModal,
     membershipPortalTab,
   ]);
 
@@ -672,6 +683,8 @@ function AppShell() {
         setActiveTreeId(null);
         setSelectedPersonId(null);
         setShowProfileModal(false);
+        setShowCollabExportModal(false);
+        setShowReportsModal(false);
         setMembershipPortalTab(null);
         setMembershipTier('free');
         setIsBusinessAdmin(false);
@@ -1473,6 +1486,17 @@ function AppShell() {
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setReportsInitialType('complete_book');
+                  setShowReportsModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-700/40 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-950/50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Reports
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowCollabExportModal(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -1900,6 +1924,11 @@ function AppShell() {
             setImportDefaultMode(canEdit ? 'merge-active' : 'new-tree');
             setShowImportModal(true);
           }}
+          onOpenReports={() => {
+            setShowCollabExportModal(false);
+            setReportsInitialType('complete_book');
+            setShowReportsModal(true);
+          }}
           onImportedTree={(treeId) => {
             setShowCollabExportModal(false);
             setActiveTreeId(treeId);
@@ -1907,6 +1936,37 @@ function AppShell() {
             setShowProfileModal(false);
             setSection('tree');
           }}
+        />
+      )}
+
+      {showReportsModal && activeTree && firebaseUser && (
+        <FamilyHistoryReportsModal
+          dataset={{
+            tree: activeTree,
+            people,
+            marriages,
+            photos,
+            citations,
+            stories,
+            heirlooms,
+            burials,
+            militaryRecords,
+            events,
+            healthTraits,
+            residences,
+            voyages,
+            interviews,
+            clippings,
+            milestones,
+            searchLogs,
+            estates,
+          }}
+          currentUserId={firebaseUser.uid}
+          canEdit={canEdit}
+          isOwner={isOwner}
+          initialReportType={reportsInitialType}
+          initialFocusPersonId={selectedPersonId}
+          onClose={() => setShowReportsModal(false)}
         />
       )}
 
