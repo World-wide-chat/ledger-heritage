@@ -222,7 +222,13 @@ interface VerifiedUser {
 
 function getSupabaseConfig(): { url: string; serviceKey: string } | null {
   let url = (process.env.SUPABASE_URL || '').trim();
-  const serviceKey = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const serviceKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
 
   if (!url && process.env.DATABASE_URL) {
     try {
@@ -237,14 +243,14 @@ function getSupabaseConfig(): { url: string; serviceKey: string } | null {
     } catch {}
   }
 
-  if (!url || !serviceKey) return null;
+  if (!url || (!serviceKey && !process.env.DATABASE_URL)) return null;
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
   } catch {
     return null;
   }
-  return { url, serviceKey };
+  return { url, serviceKey: serviceKey || process.env.SUPABASE_PUBLISHABLE_KEY || 'public' };
 }
 
 function getSupabaseClient(): SupabaseClient | null {
