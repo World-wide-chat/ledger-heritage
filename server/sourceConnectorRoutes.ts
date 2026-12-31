@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import net from 'node:net';
 import type { Express, Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -347,7 +348,240 @@ interface ConnectorPageFetchResult {
 }
 
 // Active background workers keyed by import_jobs.id
-const activeJobWorkers = new Map<string, { pauseRequested: boolean; running: boolean }>();
+export const activeJobWorkers = new Map<string, { pauseRequested: boolean; running: boolean }>();
+
+export interface CustomConnectorConfig {
+  searchUrlTemplate: string;
+  resultsPath: string;
+  titleField: string;
+  dateField?: string | null;
+  locationField?: string | null;
+  countryDefault?: string | null;
+  referenceField?: string | null;
+  urlField?: string | null;
+  transcriptField?: string | null;
+  totalPath?: string | null;
+  authHeaderName?: string | null;
+  authQueryParam?: string | null;
+}
+
+function getByDotPath(obj: unknown, dotPath?: string | null): unknown {
+  if (!dotPath || dotPath === '$') return obj;
+  const segments = dotPath.split('.').map((s) => s.trim()).filter(Boolean);
+  let cur: unknown = obj;
+  for (const seg of segments) {
+    if (cur === null || cur === undefined) return undefined;
+    if (Array.isArray(cur)) {
+      const idx = Number(seg);
+      cur = Number.isInteger(idx) ? cur[idx] : undefined;
+    } else if (typeof cur === 'object') {
+      cur = (cur as Record<string, unknown>)[seg];
+    } else {
+      return undefined;
+    }
+  }
+  return cur;
+}
+
+function extractFirstText(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return String(val).trim();
+  if (Array.isArray(val) && val.length > 0) return extractFirstText(val[0]);
+  if (typeof val === 'object') {
+    const o = val as Record<string, unknown>;
+    return extractFirstText(o.label ?? o.name ?? o.title ?? o.value ?? o.displayDate ?? '');
+  }
+  return '';
+}
+
+export function validateCustomConnectorConfig(
+  raw: unknown,
+  cleanStr: (val: unknown, maxLen: number) => string
+): { ok: true; config: CustomConnectorConfig } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: 'Custom connector configuration must be an object.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const template = cleanStr(obj.searchUrlTemplate, 500);
+  if (!template) {
+    return { ok: false, error: 'Search URL template is required (use {query} and optional {page}).' };
+  }
+  if (!template.includes('{query}')) {
+    return { ok: false, error: 'Search URL template must include the {query} placeholder.' };
+  }
+  const probeUrl = template.replace(/\{query\}/g, 'smith').replace(/\{page\}/g, '1');
+  let parsed: URL;
+  try {
+    parsed = new URL(probeUrl);
+  } catch {
+    return { ok: false, error: 'Search URL template must resolve to a valid HTTPS URL.' };
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return { ok: false, error: 'Custom connector endpoints must use HTTPS without embedded credentials.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || net.isIP(host) !== 0) {
+    return { ok: false, error: 'Localhost, internal hostnames, and direct IP endpoints are blocked.' };
+  }
+  if (BLOCKED_PROPRIETARY_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) {
+    return { ok: false, error: 'Proprietary or blocked genealogy domains cannot be added as connectors.' };
+  }
+
+  const resultsPath = cleanStr(obj.resultsPath, 120) || 'results';
+  const titleField = cleanStr(obj.titleField, 120) || 'title';
+  if (!/^[a-zA-Z0-9_.$[\]-]{1,120}$/.test(resultsPath) || !/^[a-zA-Z0-9_.$[\]-]{1,120}$/.test(titleField)) {
+    return { ok: false, error: 'JSON field paths may only contain letters, numbers, dots, underscores, hyphens, or $. ' };
+  }
+
+  const cleanField = (v: unknown): string | null => {
+    const s = cleanStr(v, 120);
+    if (!s) return null;
+    return /^[a-zA-Z0-9_.$[\]-]{1,120}$/.test(s) ? s : null;
+  };
+
+  const authHeaderNameRaw = cleanStr(obj.authHeaderName, 60);
+  const authHeaderName = authHeaderNameRaw && /^[A-Za-z0-9-]{2,60}$/.test(authHeaderNameRaw) ? authHeaderNameRaw : null;
+  const authQueryParamRaw = cleanStr(obj.authQueryParam, 60);
+  const authQueryParam = authQueryParamRaw && /^[A-Za-z0-9_-]{1,60}$/.test(authQueryParamRaw) ? authQueryParamRaw : null;
+
+  return {
+    ok: true,
+    config: {
+      searchUrlTemplate: template,
+      resultsPath,
+      titleField,
+      dateField: cleanField(obj.dateField),
+      locationField: cleanField(obj.locationField),
+      countryDefault: cleanStr(obj.countryDefault, 100) || null,
+      referenceField: cleanField(obj.referenceField),
+      urlField: cleanField(obj.urlField),
+      transcriptField: cleanField(obj.transcriptField),
+      totalPath: cleanField(obj.totalPath),
+      authHeaderName,
+      authQueryParam,
+    },
+  };
+}
+
+export async function checkSourceAuthorization(
+  supabase: SupabaseClient,
+  providerKey: string
+): Promise<{ allowed: boolean; permissionStatus: string; reason?: string }> {
+  const res = await supabase
+    .from('source_license_registry')
+    .select('permission_status, notes')
+    .eq('provider_key', providerKey)
+    .maybeSingle();
+
+  if (res.error) {
+    // Graceful fallback if migration 010 has not been applied yet
+    return { allowed: true, permissionStatus: 'untracked' };
+  }
+  if (!res.data) {
+    return { allowed: true, permissionStatus: 'untracked' };
+  }
+
+  const st = String(res.data.permission_status || 'pending_review');
+  if (st === 'authorized') {
+    return { allowed: true, permissionStatus: st };
+  }
+  return {
+    allowed: false,
+    permissionStatus: st,
+    reason: `Source "${providerKey}" license permission status is "${st}". Authorize it in Source Licensing & Permissions before importing or syncing.`,
+  };
+}
+
+async function recordImportCheckpoint(
+  supabase: SupabaseClient,
+  payload: {
+    jobId: string;
+    checkpointSeq: number;
+    pageNumber: number;
+    cursorToken: string | null;
+    rowsProcessed: number;
+    rowsImported: number;
+    rowsDuplicate: number;
+    rowsFailed: number;
+    status: 'committed' | 'failed' | 'paused' | 'recovered';
+    errorSummary?: string | null;
+    batchSeed?: string;
+  }
+): Promise<void> {
+  const batchHash = crypto
+    .createHash('sha256')
+    .update(`${payload.jobId}:${payload.checkpointSeq}:${payload.pageNumber}:${payload.batchSeed || ''}`)
+    .digest('hex')
+    .slice(0, 32);
+
+  await supabase.from('import_checkpoints').insert({
+    job_id: payload.jobId,
+    checkpoint_seq: payload.checkpointSeq,
+    page_number: payload.pageNumber,
+    cursor_token: payload.cursorToken,
+    batch_hash: batchHash,
+    rows_processed: payload.rowsProcessed,
+    rows_imported: payload.rowsImported,
+    rows_duplicate: payload.rowsDuplicate,
+    rows_failed: payload.rowsFailed,
+    status: payload.status,
+    error_summary: payload.errorSummary ? payload.errorSummary.slice(0, 400) : null,
+  });
+}
+
+async function updateCollectionAndAcquisitionProgress(
+  supabase: SupabaseClient,
+  collectionId: string | null,
+  providerKey: string | null
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  if (collectionId) {
+    const colCount = await supabase
+      .from('historical_records')
+      .select('id', { count: 'exact', head: true })
+      .eq('collection_id', collectionId);
+    const realCount = colCount.count ?? 0;
+
+    const colUpd = await supabase
+      .from('historical_collections')
+      .update({
+        record_count: realCount,
+        imported_record_count: realCount,
+        last_successful_update_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', collectionId);
+    if (colUpd.error) {
+      await supabase
+        .from('historical_collections')
+        .update({ record_count: realCount, updated_at: nowIso })
+        .eq('id', collectionId);
+    }
+
+    await supabase
+      .from('collection_acquisitions')
+      .update({
+        actual_records_imported: realCount,
+        last_successful_update_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('collection_id', collectionId);
+  } else if (providerKey) {
+    const provCount = await supabase
+      .from('historical_records')
+      .select('id', { count: 'exact', head: true })
+      .eq('source_provider_key', providerKey);
+    const realCount = provCount.count ?? 0;
+    await supabase
+      .from('collection_acquisitions')
+      .update({
+        actual_records_imported: realCount,
+        last_successful_update_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('provider_key', providerKey);
+  }
+}
 
 function splitFullName(fullName: string): { firstName: string | null; middleName: string | null; surname: string | null } {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -450,16 +684,115 @@ function parseSimpleCsv(text: string): string[][] {
   return rows;
 }
 
+async function fetchCustomConnectorPage(
+  customRow: Record<string, unknown>,
+  queryTerm: string,
+  page: number,
+  sourceCategory: WorldwideSourceCategory | null,
+  deps: ConnectorRouteDeps
+): Promise<ConnectorPageFetchResult> {
+  const cfgCheck = validateCustomConnectorConfig(customRow.custom_connector_config, deps.cleanStr);
+  if (!cfgCheck.ok) {
+    throw new Error(cfgCheck.error);
+  }
+  const cfg = cfgCheck.config;
+  const authVar = typeof customRow.auth_env_var === 'string' && customRow.auth_env_var.trim()
+    ? customRow.auth_env_var.trim()
+    : null;
+  const apiKey = authVar ? (process.env[authVar] || '').trim() : '';
+  if (authVar && !apiKey) {
+    throw new Error(`${customRow.display_name || customRow.provider_key} requires server secret ${authVar}.`);
+  }
+
+  let builtUrl = cfg.searchUrlTemplate
+    .replace(/\{query\}/g, encodeURIComponent(queryTerm))
+    .replace(/\{page\}/g, String(page));
+
+  const parsed = new URL(builtUrl);
+  if (apiKey && cfg.authQueryParam) {
+    parsed.searchParams.set(cfg.authQueryParam, apiKey);
+  }
+  const publicUrl = cfg.searchUrlTemplate
+    .replace(/\{query\}/g, encodeURIComponent(queryTerm))
+    .replace(/\{page\}/g, String(page));
+
+  const extraHeaders: Record<string, string> = {};
+  if (apiKey && cfg.authHeaderName) {
+    extraHeaders[cfg.authHeaderName] = apiKey;
+  }
+
+  const res = await fetchWithTimeout(parsed.toString(), 15000, extraHeaders);
+  if (!res.ok) {
+    throw new Error(`Custom archive connector responded with HTTP ${res.status}.`);
+  }
+
+  const payload = await res.json();
+  const rawList = getByDotPath(payload, cfg.resultsPath);
+  if (!Array.isArray(rawList)) {
+    throw new Error(`Custom connector expected an array at JSON path "${cfg.resultsPath}".`);
+  }
+
+  const catMeta = sourceCategory ? SOURCE_CAT_BY_ID.get(sourceCategory) : undefined;
+  const fallbackCategory = catMeta?.collectionCategory || 'international';
+  const fallbackModule = catMeta?.defaultModule || 'ancestor';
+  const displayName = String(customRow.display_name || customRow.provider_key || 'Custom Archive');
+
+  const items: NormalizedFetchedRecord[] = rawList
+    .slice(0, 50)
+    .map((entry) => {
+      const fullName = deps.cleanStr(extractFirstText(getByDotPath(entry, cfg.titleField)), 180);
+      if (!fullName) return null;
+      const dateRaw = cfg.dateField ? extractFirstText(getByDotPath(entry, cfg.dateField)) : '';
+      const locationRaw = cfg.locationField ? extractFirstText(getByDotPath(entry, cfg.locationField)) : '';
+      const refRaw = cfg.referenceField ? extractFirstText(getByDotPath(entry, cfg.referenceField)) : '';
+      const urlRaw = cfg.urlField ? extractFirstText(getByDotPath(entry, cfg.urlField)) : '';
+      const descRaw = cfg.transcriptField ? extractFirstText(getByDotPath(entry, cfg.transcriptField)) : '';
+
+      return {
+        moduleType: fallbackModule,
+        collectionCategory: fallbackCategory,
+        fullName,
+        eventDate: deps.cleanNullableStr(dateRaw, 60),
+        eventYear: extractYear(dateRaw),
+        eventLocation: deps.cleanNullableStr(locationRaw, 180),
+        country: deps.cleanNullableStr(cfg.countryDefault || String(customRow.country || ''), 100),
+        referenceCode: deps.cleanNullableStr(refRaw, 140),
+        sourceTitle: `${displayName}: ${fullName}`.slice(0, 200),
+        sourceUrl: deps.cleanSafeUrl(urlRaw) || deps.cleanSafeUrl(String(customRow.base_url || '')),
+        transcript: deps.cleanNullableStr(descRaw, 2000),
+      } as NormalizedFetchedRecord;
+    })
+    .filter((x): x is NormalizedFetchedRecord => x !== null);
+
+  const totalCountRaw = cfg.totalPath ? Number(getByDotPath(payload, cfg.totalPath) || 0) : 0;
+  const hasMore = cfg.searchUrlTemplate.includes('{page}')
+    && items.length >= 10
+    && (totalCountRaw > 0 ? page * items.length < totalCountRaw : true);
+
+  return {
+    items,
+    nextCursor: hasMore ? String(page + 1) : null,
+    hasMore,
+    requestUrl: publicUrl,
+  };
+}
+
 async function fetchConnectorPage(
   providerKey: string,
   queryTerm: string,
   page: number,
   cursor: string | null,
   sourceCategory: WorldwideSourceCategory | null,
-  deps: ConnectorRouteDeps
+  deps: ConnectorRouteDeps,
+  customRow?: Record<string, unknown> | null
 ): Promise<ConnectorPageFetchResult> {
   const def = SOURCE_DEF_MAP.get(providerKey);
-  if (!def) throw new Error('Unknown historical source provider.');
+  if (!def) {
+    if (customRow?.custom_connector_config) {
+      return fetchCustomConnectorPage(customRow, queryTerm, page, sourceCategory, deps);
+    }
+    throw new Error('Unknown historical source provider.');
+  }
 
   const apiKey = def.authEnvVar ? (process.env[def.authEnvVar] || '').trim() : '';
   if (def.authEnvVar && !apiKey) {
@@ -1003,7 +1336,7 @@ async function insertNormalizedBatch(
   return { imported, duplicates, skipped, errors };
 }
 
-async function runConnectorWorker(
+export async function runConnectorWorker(
   supabase: SupabaseClient,
   jobId: string,
   config: {
@@ -1015,11 +1348,26 @@ async function runConnectorWorker(
     sourceCategory: WorldwideSourceCategory | null;
     collectionId: string | null;
     userId: string;
+    scheduleId?: string | null;
   },
   deps: ConnectorRouteDeps
 ): Promise<void> {
   const def = SOURCE_DEF_MAP.get(config.providerKey);
-  if (!def) return;
+  let customRow: Record<string, unknown> | null = null;
+  if (!def) {
+    const { data } = await supabase
+      .from('api_integrations')
+      .select('*')
+      .eq('provider_key', config.providerKey)
+      .maybeSingle();
+    if (!data || !data.custom_connector_config) return;
+    customRow = data as Record<string, unknown>;
+  }
+
+  const sourceDisplayName = def ? def.displayName : String(customRow?.display_name || config.providerKey);
+  const sourceLicenseNote = def
+    ? def.termsAndLicensing
+    : String(customRow?.terms_and_licensing || 'Authorized Custom Archive Connector');
 
   const state = { pauseRequested: false, running: true };
   activeJobWorkers.set(jobId, state);
@@ -1034,6 +1382,7 @@ async function runConnectorWorker(
   let totalDuplicates = Number(existingJob?.duplicate_rows || 0);
   let totalSkipped = Number(existingJob?.skipped_rows || 0);
   let totalRows = Number(existingJob?.total_rows || 0);
+  let checkpointSeq = Math.max(0, Number(config.startPage) - 1);
   const accErrors: Array<{ rowIndex: number; name: string; message: string }> = Array.isArray(existingJob?.error_details)
     ? [...existingJob.error_details]
     : [];
@@ -1054,6 +1403,18 @@ async function runConnectorWorker(
             updated_at: new Date().toISOString(),
           })
           .eq('id', jobId);
+        await recordImportCheckpoint(supabase, {
+          jobId,
+          checkpointSeq: ++checkpointSeq,
+          pageNumber: currentPage,
+          cursorToken: cursor,
+          rowsProcessed: 0,
+          rowsImported: 0,
+          rowsDuplicate: 0,
+          rowsFailed: 0,
+          status: 'paused',
+          batchSeed: `pause-${currentPage}`,
+        });
         return;
       }
 
@@ -1065,16 +1426,33 @@ async function runConnectorWorker(
           currentPage,
           cursor,
           config.sourceCategory,
-          deps
+          deps,
+          customRow
         );
       } catch (fetchErr) {
         hadError = true;
         lastErrorMsg = fetchErr instanceof Error ? fetchErr.message : 'External source page fetch failed.';
         accErrors.push({ rowIndex: currentPage, name: `Page ${currentPage}`, message: lastErrorMsg });
+        await recordImportCheckpoint(supabase, {
+          jobId,
+          checkpointSeq: ++checkpointSeq,
+          pageNumber: currentPage,
+          cursorToken: cursor,
+          rowsProcessed: 0,
+          rowsImported: 0,
+          rowsDuplicate: 0,
+          rowsFailed: 1,
+          status: 'failed',
+          errorSummary: lastErrorMsg,
+          batchSeed: `err-${currentPage}`,
+        });
         break;
       }
 
       totalRows += pageResult.items.length;
+      let pageImported = 0;
+      let pageDuplicates = 0;
+      let pageSkipped = 0;
 
       if (pageResult.items.length > 0) {
         const batchStats = await insertNormalizedBatch(
@@ -1082,13 +1460,16 @@ async function runConnectorWorker(
           pageResult.items,
           {
             providerKey: config.providerKey,
-            sourceLabel: def.displayName,
-            licenseNote: def.termsAndLicensing,
+            sourceLabel: sourceDisplayName,
+            licenseNote: sourceLicenseNote,
             collectionId: config.collectionId,
             userId: config.userId,
           },
           deps
         );
+        pageImported = batchStats.imported;
+        pageDuplicates = batchStats.duplicates;
+        pageSkipped = batchStats.skipped;
         totalImported += batchStats.imported;
         totalDuplicates += batchStats.duplicates;
         totalSkipped += batchStats.skipped;
@@ -1115,6 +1496,19 @@ async function runConnectorWorker(
           error_details: accErrors.slice(0, 60),
         })
         .eq('id', jobId);
+
+      await recordImportCheckpoint(supabase, {
+        jobId,
+        checkpointSeq: ++checkpointSeq,
+        pageNumber: currentPage,
+        cursorToken: cursor,
+        rowsProcessed: pageResult.items.length,
+        rowsImported: pageImported,
+        rowsDuplicate: pageDuplicates,
+        rowsFailed: pageSkipped,
+        status: 'committed',
+        batchSeed: `${config.queryTerm}:${currentPage}:${pageResult.items[0]?.fullName || ''}`,
+      });
 
       if (!pageResult.hasMore || pageResult.items.length === 0) {
         break;
@@ -1159,15 +1553,21 @@ async function runConnectorWorker(
       })
       .eq('provider_key', config.providerKey);
 
-    if (config.collectionId && totalImported > 0) {
-      const colCount = await supabase
-        .from('historical_records')
-        .select('id', { count: 'exact', head: true })
-        .eq('collection_id', config.collectionId);
+    if (totalImported > 0) {
+      await updateCollectionAndAcquisitionProgress(supabase, config.collectionId, config.providerKey);
+    }
+
+    if (config.scheduleId) {
       await supabase
-        .from('historical_collections')
-        .update({ record_count: colCount.count ?? 0, updated_at: new Date().toISOString() })
-        .eq('id', config.collectionId);
+        .from('source_sync_schedules')
+        .update({
+          last_run_status: finalStatus,
+          last_imported_count: totalImported,
+          last_error: hadError ? lastErrorMsg.slice(0, 300) : null,
+          consecutive_failures: hadError ? 1 : 0,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', config.scheduleId);
     }
   } finally {
     activeJobWorkers.delete(jobId);
@@ -1329,6 +1729,19 @@ async function runBulkDatasetDownloadWorker(
           error_details: accErrors.slice(0, 60),
         })
         .eq('id', jobId);
+
+      await recordImportCheckpoint(supabase, {
+        jobId,
+        checkpointSeq: b + 1,
+        pageNumber: b + 1,
+        cursorToken: String(b + 1),
+        rowsProcessed: slice.length,
+        rowsImported: stats.imported,
+        rowsDuplicate: stats.duplicates,
+        rowsFailed: stats.skipped,
+        status: 'committed',
+        batchSeed: `bulk-${b}-${slice[0]?.fullName || ''}`,
+      });
     }
 
     await supabase
@@ -1340,6 +1753,10 @@ async function runBulkDatasetDownloadWorker(
         updated_at: new Date().toISOString(),
       })
       .eq('id', jobId);
+
+    if (totalImported > 0) {
+      await updateCollectionAndAcquisitionProgress(supabase, config.collectionId, 'authorized_bulk_download');
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Bulk dataset download failed.';
     await supabase
@@ -1425,6 +1842,7 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           supportsPagination: def.supportsPagination,
           supportsBulkDownload: def.supportsBulkDownload,
           supportsLiveConnector: true,
+          customConnectorConfig: (row?.custom_connector_config as unknown) || null,
           isCustom: false,
           notes: String(row?.notes || def.notes),
         };
@@ -1466,9 +1884,10 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           recordsImported: Math.max(dbCount, liveCount),
           termsAndLicensing: String(row.terms_and_licensing || 'Public / Authorized Archive'),
           documentationUrl: String(row.documentation_url || row.base_url || ''),
-          supportsPagination: Boolean(row.supports_pagination),
+          supportsPagination: Boolean(row.supports_pagination || row.custom_connector_config),
           supportsBulkDownload: Boolean(row.supports_bulk_download),
-          supportsLiveConnector: false,
+          supportsLiveConnector: Boolean(row.custom_connector_config),
+          customConnectorConfig: row.custom_connector_config || null,
           isCustom: Boolean(row.is_custom),
           notes: String(row.notes || ''),
         });
@@ -1516,6 +1935,41 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           requiresSecret: authVar,
           message: `${row.display_name} requires server secret ${authVar} in Settings > Secrets.`,
         });
+      }
+
+      if (row.custom_connector_config) {
+        const startedAt = Date.now();
+        try {
+          const sampleQuery = deps.cleanStr(req.body?.query, 100) || 'smith';
+          const page = await fetchCustomConnectorPage(row as Record<string, unknown>, sampleQuery, 1, null, deps);
+          const latencyMs = Date.now() - startedAt;
+          const msg = `Custom JSON connector verified (${page.items.length} sample item${page.items.length === 1 ? '' : 's'} mapped in ${latencyMs}ms).`;
+          await supabase
+            .from('api_integrations')
+            .update({ connection_status: 'ready', last_status: msg })
+            .eq('provider_key', providerKey);
+          return res.json({
+            ok: true,
+            connected: true,
+            connectionStatus: 'connected',
+            latencyMs,
+            sampleCount: page.items.length,
+            message: msg,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Custom JSON connector probe failed.';
+          await supabase
+            .from('api_integrations')
+            .update({ connection_status: 'error', last_status: `Probe failed: ${msg.slice(0, 120)}` })
+            .eq('provider_key', providerKey);
+          return res.json({
+            ok: false,
+            connected: false,
+            connectionStatus: 'error',
+            latencyMs: Date.now() - startedAt,
+            message: msg,
+          });
+        }
       }
 
       const targetUrl = deps.cleanSafeUrl(row.base_url);
@@ -1606,15 +2060,39 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
     }
   });
 
-  // 3. Start Paginated Background Import from an Official Source Connector
+  // 3. Start Paginated Background Import from an Official or Custom Dynamic Source Connector
   app.post('/api/historical-db/sources/:providerKey/import', async (req: Request, res: Response) => {
     const ctx = await deps.requireAdmin(req, res);
     if (!ctx) return;
     const { supabase, user } = ctx;
 
-    const providerKey = deps.cleanStr(req.params.providerKey, 50);
+    const providerKey = deps.cleanStr(req.params.providerKey, 60);
     const def = SOURCE_DEF_MAP.get(providerKey);
-    if (!def) return res.status(404).json({ error: 'Unsupported source provider.' });
+
+    const { data: intRow } = await supabase
+      .from('api_integrations')
+      .select('*')
+      .eq('provider_key', providerKey)
+      .maybeSingle();
+
+    const customRow = !def && intRow?.custom_connector_config ? (intRow as Record<string, unknown>) : null;
+    if (!def && !customRow) {
+      return res.status(404).json({ error: 'Unsupported source provider or custom connector has no live JSON mapping.' });
+    }
+
+    const permCheck = await checkSourceAuthorization(supabase, providerKey);
+    if (!permCheck.allowed) {
+      return res.status(403).json({ error: permCheck.reason || 'Source license is not authorized for import.' });
+    }
+
+    const displayName = def ? def.displayName : String(customRow?.display_name || providerKey);
+    const baseUrl = def ? def.baseUrl : String(customRow?.base_url || '');
+    const authEnvVar = def
+      ? def.authEnvVar
+      : (typeof customRow?.auth_env_var === 'string' && customRow.auth_env_var.trim() ? customRow.auth_env_var.trim() : null);
+    const termsText = def
+      ? def.termsAndLicensing
+      : String(customRow?.terms_and_licensing || 'Authorized Custom Archive Source');
 
     const queryTerm = deps.cleanStr(req.body?.query, 120);
     if (!queryTerm) return res.status(400).json({ error: 'Enter a search query (name, town, keyword) to import.' });
@@ -1622,24 +2100,24 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
     const maxPages = Math.min(10, Math.max(1, Number(req.body?.maxPages ?? 3) || 3));
     const collectionId = deps.isUuid(req.body?.collectionId) ? String(req.body.collectionId) : null;
     const rawCat = deps.cleanStr(req.body?.sourceCategory, 40) as WorldwideSourceCategory;
+    const defaultCat: WorldwideSourceCategory = def
+      ? def.recordCategories[0]
+      : (Array.isArray(customRow?.record_categories) && customRow.record_categories[0]
+        ? (customRow.record_categories[0] as WorldwideSourceCategory)
+        : 'international_archives');
     const sourceCategory: WorldwideSourceCategory = SOURCE_CAT_BY_ID.has(rawCat)
       ? rawCat
-      : def.recordCategories[0];
+      : (SOURCE_CAT_BY_ID.has(defaultCat) ? defaultCat : 'international_archives');
 
-    const { data: intRow } = await supabase
-      .from('api_integrations')
-      .select('enabled')
-      .eq('provider_key', providerKey)
-      .maybeSingle();
     if (intRow && intRow.enabled === false) {
-      return res.status(400).json({ error: `${def.displayName} is currently disabled.` });
+      return res.status(400).json({ error: `${displayName} is currently disabled.` });
     }
 
-    const apiKey = def.authEnvVar ? (process.env[def.authEnvVar] || '').trim() : '';
-    if (def.authEnvVar && !apiKey) {
+    const apiKey = authEnvVar ? (process.env[authEnvVar] || '').trim() : '';
+    if (authEnvVar && !apiKey) {
       return res.status(400).json({
-        error: `${def.displayName} requires server secret ${def.authEnvVar} in AI Studio Settings > Secrets.`,
-        requiresSecret: def.authEnvVar,
+        error: `${displayName} requires server secret ${authEnvVar} in AI Studio Settings > Secrets.`,
+        requiresSecret: authEnvVar,
       });
     }
 
@@ -1649,14 +2127,14 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
       collection_category: catMeta.collectionCategory,
       provider_key: providerKey,
       source_format: 'api',
-      source_name: `${def.displayName}: "${queryTerm}"`,
-      source_url: def.baseUrl,
+      source_name: `${displayName}: "${queryTerm}"`,
+      source_url: baseUrl,
       status: 'running',
       current_page: 1,
       max_pages: maxPages,
       progress_pct: 5,
       query_params: { queryTerm, sourceCategory, collectionId },
-      source_terms: def.termsAndLicensing,
+      source_terms: termsText,
       started_by: user.email || user.uid,
     };
 
@@ -1665,8 +2143,8 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
       const legacy: Record<string, unknown> = {
         collection_id: collectionId,
         source_format: 'api',
-        source_name: `${def.displayName}: "${queryTerm}"`,
-        source_url: def.baseUrl,
+        source_name: `${displayName}: "${queryTerm}"`,
+        source_url: baseUrl,
         status: 'running',
         started_by: user.email || user.uid,
       };
@@ -1705,7 +2183,7 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
 
     return res.status(202).json({
       job: jobRes.data,
-      message: `Started background import from ${def.displayName} (up to ${maxPages} pages).`,
+      message: `Started background import from ${displayName} (up to ${maxPages} pages).`,
     });
   });
 
@@ -1858,7 +2336,13 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           deps
         );
       });
-    } else if (SOURCE_DEF_MAP.has(providerKey) && typeof qp.queryTerm === 'string') {
+    } else if (typeof qp.queryTerm === 'string' && providerKey) {
+      const canRunCustom = !SOURCE_DEF_MAP.has(providerKey)
+        ? Boolean((await supabase.from('api_integrations').select('custom_connector_config').eq('provider_key', providerKey).maybeSingle()).data?.custom_connector_config)
+        : true;
+      if (!canRunCustom) {
+        return res.status(400).json({ error: 'Job lacks a live connector configuration.' });
+      }
       setImmediate(() => {
         void runConnectorWorker(
           supabase,
@@ -1879,6 +2363,19 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
     } else {
       return res.status(400).json({ error: 'Job lacks resumable checkpoint parameters.' });
     }
+
+    await recordImportCheckpoint(supabase, {
+      jobId,
+      checkpointSeq: Number(job.current_page || 1),
+      pageNumber: Number(job.current_page || 1),
+      cursorToken: (job.next_cursor as string | null) || null,
+      rowsProcessed: 0,
+      rowsImported: 0,
+      rowsDuplicate: 0,
+      rowsFailed: 0,
+      status: 'recovered',
+      batchSeed: `resume-${Date.now()}`,
+    });
 
     return res.json({ ok: true, message: 'Resumed import job from checkpoint.' });
   });
@@ -1932,7 +2429,13 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
           deps
         );
       });
-    } else if (SOURCE_DEF_MAP.has(providerKey) && typeof qp.queryTerm === 'string') {
+    } else if (typeof qp.queryTerm === 'string' && providerKey) {
+      const canRunCustom = !SOURCE_DEF_MAP.has(providerKey)
+        ? Boolean((await supabase.from('api_integrations').select('custom_connector_config').eq('provider_key', providerKey).maybeSingle()).data?.custom_connector_config)
+        : true;
+      if (!canRunCustom) {
+        return res.status(400).json({ error: 'Only external source connector or bulk download jobs support server-side retry.' });
+      }
       setImmediate(() => {
         void runConnectorWorker(
           supabase,
@@ -1953,6 +2456,19 @@ export function registerSourceConnectorRoutes(app: Express, deps: ConnectorRoute
     } else {
       return res.status(400).json({ error: 'Only external source connector or bulk download jobs support server-side retry.' });
     }
+
+    await recordImportCheckpoint(supabase, {
+      jobId,
+      checkpointSeq: Number(job.current_page || 1),
+      pageNumber: Number(job.current_page || 1),
+      cursorToken: (job.next_cursor as string | null) || null,
+      rowsProcessed: 0,
+      rowsImported: 0,
+      rowsDuplicate: 0,
+      rowsFailed: 0,
+      status: 'recovered',
+      batchSeed: `retry-${Date.now()}`,
+    });
 
     return res.json({ ok: true, message: 'Retrying connector job from checkpoint.' });
   });

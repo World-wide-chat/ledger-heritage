@@ -23,6 +23,7 @@ import {
 } from './oauthHelpers.ts';
 import { registerFamilySearchDiscoveryRoutes } from './familySearchDiscoveryRoutes.ts';
 import { registerSupabaseArchiveRoutes } from './supabaseArchiveRoutes.ts';
+import { createApiLatencyTracker } from './databaseExpansionRoutes.ts';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -504,6 +505,9 @@ export function createApp(options: { workerMode?: boolean } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  const latencyTracker = createApiLatencyTracker();
+  app.use(latencyTracker.middleware);
 
   // Baseline iframe-safe HTTP security headers (do not set X-Frame-Options)
   app.use((_req, res, next) => {
@@ -4580,7 +4584,7 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     sessionCookieBase: fsSessionCookieBase,
   });
 
-  registerSupabaseArchiveRoutes(app);
+  registerSupabaseArchiveRoutes(app, { latencyTracker });
 
   // FamilySearch OAuth 2.0 logout - enforce strict Origin check on cookie mutation
   app.post('/api/familysearch/auth/logout', (req, res) => {

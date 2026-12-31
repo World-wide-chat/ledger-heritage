@@ -689,3 +689,193 @@ export function moduleLabel(id: string): string {
   };
   return map[id] || id;
 }
+
+export type CollectionPriorityTier = 'critical' | 'high' | 'standard' | 'low';
+export type AcquisitionStage =
+  | 'proposed'
+  | 'licensing_review'
+  | 'authorized'
+  | 'ingesting'
+  | 'quality_review'
+  | 'acquired'
+  | 'paused'
+  | 'restricted'
+  | 'failed';
+export type LicensePermissionStatus = 'authorized' | 'pending_review' | 'restricted' | 'revoked';
+export type RecordQualityStatus = 'pending_review' | 'verified' | 'needs_correction' | 'quarantined';
+export type SyncFrequency = 'daily' | 'weekly' | 'monthly';
+
+export interface CollectionPriorityRecord extends HistoricalCollection {
+  priority_tier?: CollectionPriorityTier;
+  priority_score?: number;
+  historical_period?: string | null;
+  acquisition_status?: AcquisitionStage;
+  imported_record_count?: number;
+  target_record_estimate?: number | null;
+  last_successful_update_at?: string | null;
+  sync_frequency?: 'manual' | SyncFrequency;
+  world_region?: string | null;
+}
+
+export interface CollectionAcquisitionItem {
+  id: string;
+  collection_id?: string | null;
+  provider_key?: string | null;
+  title: string;
+  country?: string | null;
+  world_region?: string | null;
+  record_category?: string | null;
+  historical_period?: string | null;
+  priority_tier: CollectionPriorityTier;
+  priority_score: number;
+  stage: AcquisitionStage;
+  source_url?: string | null;
+  access_method: string;
+  license_type?: string | null;
+  license_verified: boolean;
+  authorization_confirmed: boolean;
+  target_record_estimate?: number | null;
+  actual_records_imported: number;
+  last_successful_update_at?: string | null;
+  blocking_reason?: string | null;
+  notes?: string | null;
+  assigned_to?: string | null;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SourceLicenseRegistryItem {
+  id: string;
+  provider_key: string;
+  source_name: string;
+  rights_holder?: string | null;
+  license_code: string;
+  permission_status: LicensePermissionStatus;
+  redistribution_allowed: boolean;
+  commercial_use_allowed: boolean;
+  attribution_required: boolean;
+  attribution_text?: string | null;
+  living_person_restriction: string;
+  rate_limit_rpm: number;
+  terms_url?: string | null;
+  verified_by?: string | null;
+  verified_at?: string | null;
+  next_review_due_at?: string | null;
+  notes?: string | null;
+  updated_at: string;
+}
+
+export interface RecordQualityIssue {
+  code: string;
+  severity: 'high' | 'medium' | 'low';
+  message: string;
+}
+
+export interface QualityQueueRecord extends HistoricalDbRecord {
+  quality_status?: RecordQualityStatus;
+  quality_score?: number | null;
+  quality_issues?: RecordQualityIssue[];
+  quarantined_reason?: string | null;
+  quality_reviewed_at?: string | null;
+}
+
+export interface SourceSyncScheduleItem {
+  id: string;
+  provider_key: string;
+  collection_id?: string | null;
+  acquisition_id?: string | null;
+  query_term: string;
+  source_category?: string | null;
+  max_pages: number;
+  frequency: SyncFrequency;
+  enabled: boolean;
+  last_run_at?: string | null;
+  last_run_status?: 'running' | 'completed' | 'partial' | 'failed' | 'blocked' | null;
+  last_job_id?: string | null;
+  last_imported_count: number;
+  last_error?: string | null;
+  consecutive_failures: number;
+  next_run_at: string;
+  created_at: string;
+}
+
+export interface ImportCheckpointItem {
+  id: string;
+  job_id: string;
+  checkpoint_seq: number;
+  page_number: number;
+  cursor_token?: string | null;
+  batch_hash?: string | null;
+  rows_processed: number;
+  rows_imported: number;
+  rows_duplicate: number;
+  rows_failed: number;
+  status: 'committed' | 'failed' | 'paused' | 'recovered';
+  error_summary?: string | null;
+  created_at: string;
+}
+
+export interface MaintenanceRunItem {
+  id: string;
+  task_type: string;
+  status: 'running' | 'completed' | 'failed';
+  affected_rows: number;
+  details: Record<string, unknown>;
+  duration_ms?: number | null;
+  triggered_by?: string | null;
+  started_at: string;
+  completed_at?: string | null;
+}
+
+export interface DbPerformanceLive {
+  measuredAt: string;
+  pingMs: number;
+  countScanMs: number;
+  indexedSearchMs: number;
+  totalRecords: number;
+  totalCollections: number;
+  addedLast24h: number;
+  addedLast30d: number;
+  activeJobs: number;
+  apiLatency?: {
+    sampleCount: number;
+    errorCount: number;
+    errorRatePct: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    uptimeSeconds: number;
+  } | null;
+}
+
+export interface DbPerformanceSnapshotItem {
+  id: string;
+  ping_ms: number;
+  count_scan_ms: number;
+  indexed_search_ms: number;
+  avg_api_latency_ms?: number | null;
+  p95_api_latency_ms?: number | null;
+  api_error_rate_pct?: number | null;
+  total_records: number;
+  total_collections: number;
+  active_jobs: number;
+  notes?: string | null;
+  captured_by?: string | null;
+  created_at: string;
+}
+
+export interface BackupLogItem {
+  id: string;
+  operation: 'export' | 'restore_dry_run' | 'restore_executed' | 'integrity_check';
+  format_version: string;
+  record_count: number;
+  collection_count: number;
+  media_count: number;
+  size_bytes: number;
+  sha256_checksum?: string | null;
+  verified: boolean;
+  performed_by?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+

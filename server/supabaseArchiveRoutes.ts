@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,7 @@ import { registerCommunityContributionRoutes } from './communityContributionRout
 import { registerMasterAdminRoutes } from './masterAdminRoutes.ts';
 import { registerPublicDiscoveryRoutes } from './publicDiscoveryRoutes.ts';
 import { registerMembershipRoutes } from './membershipRoutes.ts';
+import { registerDatabaseExpansionRoutes, type ApiLatencyTracker } from './databaseExpansionRoutes.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -692,7 +694,7 @@ async function insertModuleDetails(
   }
 }
 
-export function registerSupabaseArchiveRoutes(app: Express): void {
+export function registerSupabaseArchiveRoutes(app: Express, options: { latencyTracker?: ApiLatencyTracker } = {}): void {
   // 1. Status & Module Counts
   app.get('/api/historical-db/status', async (req: Request, res: Response) => {
     const user = await verifyFirebaseUser(req);
@@ -3110,12 +3112,26 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
         contributions: contributions.error ? [] : (contributions.data || []),
       };
 
+      const serializedSnapshot = JSON.stringify(snapshot, null, 2);
+      const checksum = crypto.createHash('sha256').update(serializedSnapshot).digest('hex');
+      await supabase.from('backup_snapshots_log').insert({
+        operation: 'export',
+        format_version: 'heritage-ledger-backup-v2',
+        record_count: records.data?.length ?? 0,
+        collection_count: collections.data?.length ?? 0,
+        size_bytes: Buffer.byteLength(serializedSnapshot, 'utf8'),
+        sha256_checksum: checksum,
+        verified: true,
+        performed_by: user.email || user.uid,
+        notes: `Exported ${records.data?.length ?? 0} records and ${collections.data?.length ?? 0} collections.`,
+      });
+
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
         `attachment; filename="heritage-ledger-supabase-backup-${new Date().toISOString().slice(0, 10)}.json"`
       );
-      return res.send(JSON.stringify(snapshot, null, 2));
+      return res.send(serializedSnapshot);
     } catch {
       return res.status(500).json({ error: 'Failed to export database backup.' });
     }
@@ -3205,5 +3221,20 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     cleanStr,
     cleanNullableStr,
     cleanSafeUrl,
+  });
+
+  // 22. Step 15 Historical Database Expansion & Long-Term Growth System
+  registerDatabaseExpansionRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    requireAdmin,
+    writeAuditLog,
+    isUuid,
+    isMissingColumnError,
+    cleanStr,
+    cleanNullableStr,
+    cleanSafeUrl,
+    latencyTracker: options.latencyTracker,
   });
 }

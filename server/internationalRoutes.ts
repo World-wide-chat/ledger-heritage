@@ -12,7 +12,7 @@ import {
   type InstitutionType,
   type WorldRegionId,
 } from './internationalGenealogy.ts';
-import { CANONICAL_SOURCES } from './sourceConnectorRoutes.ts';
+import { CANONICAL_SOURCES, validateCustomConnectorConfig } from './sourceConnectorRoutes.ts';
 
 export interface InternationalCatalogEntry {
   providerKey: string;
@@ -954,6 +954,15 @@ export function registerInternationalRoutes(app: Express, deps: InternationalRou
     const calendarSystems = deps.cleanStrArray(req.body?.calendarSystems, 8, 30);
     const regionLabel = WORLD_REGIONS.find((r) => r.id === rawWorldRegion)?.label || rawWorldRegion;
 
+    let customConnectorConfig: Record<string, unknown> | null = null;
+    if (req.body?.customConnectorConfig && typeof req.body.customConnectorConfig === 'object') {
+      const cfgCheck = validateCustomConnectorConfig(req.body.customConnectorConfig, deps.cleanStr);
+      if (!cfgCheck.ok) {
+        return res.status(400).json({ error: cfgCheck.error });
+      }
+      customConnectorConfig = cfgCheck.config as unknown as Record<string, unknown>;
+    }
+
     const payload: Record<string, unknown> = {
       provider_key: providerKey,
       display_name: displayName,
@@ -969,7 +978,7 @@ export function registerInternationalRoutes(app: Express, deps: InternationalRou
       access_method: accessMethod,
       connection_status: authEnvVar && !(process.env[authEnvVar] || '').trim() ? 'requires_key' : 'ready',
       terms_and_licensing: termsAndLicensing,
-      supports_pagination: Boolean(req.body?.supportsPagination),
+      supports_pagination: Boolean(req.body?.supportsPagination || customConnectorConfig),
       supports_bulk_download: Boolean(req.body?.supportsBulkDownload),
       languages: languages.length > 0 ? languages : ['English'],
       historical_territories: historicalTerritories,
@@ -977,22 +986,27 @@ export function registerInternationalRoutes(app: Express, deps: InternationalRou
       is_custom: true,
       connection_notes: connectionNotes,
       notes,
+      custom_connector_config: customConnectorConfig,
       created_by: user.email || user.uid,
     };
 
     let insertRes = await supabase.from('api_integrations').insert(payload).select('*').single();
     if (insertRes.error && deps.isMissingColumnError(insertRes.error)) {
-      // Fallback if migration 006 has not been applied yet
-      const legacy = { ...payload };
-      delete legacy.world_region;
-      delete legacy.institution_type;
-      delete legacy.languages;
-      delete legacy.historical_territories;
-      delete legacy.calendar_systems;
-      delete legacy.is_custom;
-      delete legacy.connection_notes;
-      delete legacy.created_by;
+      // Fallback if migration 006/010 has not been applied yet
+      const legacy: Record<string, unknown> = { ...payload };
+      delete legacy.custom_connector_config;
       insertRes = await supabase.from('api_integrations').insert(legacy).select('*').single();
+      if (insertRes.error && deps.isMissingColumnError(insertRes.error)) {
+        delete legacy.world_region;
+        delete legacy.institution_type;
+        delete legacy.languages;
+        delete legacy.historical_territories;
+        delete legacy.calendar_systems;
+        delete legacy.is_custom;
+        delete legacy.connection_notes;
+        delete legacy.created_by;
+        insertRes = await supabase.from('api_integrations').insert(legacy).select('*').single();
+      }
     }
 
     if (insertRes.error || !insertRes.data) {
@@ -1002,12 +1016,28 @@ export function registerInternationalRoutes(app: Express, deps: InternationalRou
       return res.status(500).json({ error: 'Failed to add international archive source.' });
     }
 
+    // Also register initial license review record in source_license_registry if migration 010 is present
+    await supabase.from('source_license_registry').upsert({
+      provider_key: providerKey,
+      source_name: displayName,
+      license_code: 'authorized_permission',
+      permission_status: req.body?.authorizeLicenseNow === true ? 'authorized' : 'pending_review',
+      redistribution_allowed: req.body?.redistributionAllowed !== false,
+      attribution_required: true,
+      attribution_text: termsAndLicensing,
+      terms_url: docCheck.url.toString(),
+      verified_by: req.body?.authorizeLicenseNow === true ? (user.email || user.uid) : null,
+      verified_at: req.body?.authorizeLicenseNow === true ? new Date().toISOString() : null,
+      notes,
+    }, { onConflict: 'provider_key' });
+
     await deps.writeAuditLog(supabase, user, 'create_international_source', 'api_integrations', providerKey, {
       displayName,
       country,
       worldRegion: rawWorldRegion,
       institutionType,
       baseUrl: baseCheck.url.toString(),
+      hasLiveConnectorMapping: Boolean(customConnectorConfig),
     });
 
     const catalogEntry = buildCombinedCatalog([insertRes.data as Record<string, unknown>])

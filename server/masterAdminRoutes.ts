@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -8,6 +9,7 @@ import {
   normalizeText,
   soundex,
 } from './genealogyMatching.ts';
+import { validateCustomConnectorConfig } from './sourceConnectorRoutes.ts';
 
 interface VerifiedUser {
   uid: string;
@@ -442,6 +444,18 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
     if (body.accessMethod !== undefined && VALID_ACCESS_METHODS.has(String(body.accessMethod))) {
       updates.access_method = String(body.accessMethod);
     }
+    if (body.syncEnabled !== undefined) {
+      updates.sync_enabled = Boolean(body.syncEnabled);
+    }
+    if (body.customConnectorConfig !== undefined) {
+      if (body.customConnectorConfig === null) {
+        updates.custom_connector_config = null;
+      } else {
+        const cfgCheck = validateCustomConnectorConfig(body.customConnectorConfig, cleanStr);
+        if (!cfgCheck.ok) return res.status(400).json({ error: cfgCheck.error });
+        updates.custom_connector_config = cfgCheck.config;
+      }
+    }
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ error: 'No valid fields provided to update.' });
@@ -456,6 +470,8 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
 
     if (updateRes.error && isMissingColumnError(updateRes.error)) {
       const fallback = { ...updates };
+      delete fallback.custom_connector_config;
+      delete fallback.sync_enabled;
       delete fallback.documentation_url;
       delete fallback.country;
       delete fallback.region;
@@ -1106,11 +1122,24 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       const livingSkipped = records.filter((r) =>
         Boolean(r.is_living) || isLikelyLiving({ birthDate: r.birth_date as string | null, deathDate: r.death_date as string | null })
       ).length;
+      const serialized = JSON.stringify(req.body?.snapshot || {});
+      const checksum = crypto.createHash('sha256').update(serialized).digest('hex');
+      await supabase.from('backup_snapshots_log').insert({
+        operation: 'restore_dry_run',
+        record_count: snapshotCheck.counts.records,
+        collection_count: snapshotCheck.counts.collections,
+        size_bytes: Buffer.byteLength(serialized, 'utf8'),
+        sha256_checksum: checksum,
+        verified: true,
+        performed_by: user.email || user.uid,
+        notes: `Dry-run validated (${livingSkipped} living-person records protected).`,
+      });
       return res.json({
         dryRun: true,
         valid: true,
         counts: snapshotCheck.counts,
         livingRecordsProtected: livingSkipped,
+        checksum,
         message: 'Backup validated. No changes were written yet — click Confirm Restore to merge records safely by ID.',
       });
     }
@@ -1139,9 +1168,10 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       'city', 'website_url', 'contact_info', 'holdings_summary', 'api_endpoint', 'is_public',
     ];
     const COL_COLS = [
-      'id', 'repository_id', 'module_type', 'title', 'description', 'category',
-      'source_name', 'source_url', 'license_note', 'coverage_start_year', 'coverage_end_year',
-      'approval_status', 'is_public',
+      'id', 'repository_id', 'slug', 'module_type', 'title', 'description', 'category',
+      'source_url', 'license_note', 'date_start_year', 'date_end_year',
+      'country', 'state_province', 'county', 'world_region', 'historical_period',
+      'priority_tier', 'priority_score', 'approval_status', 'is_public', 'protect_living',
     ];
     const REC_COLS = [
       'id', 'collection_id', 'repository_id', 'module_type', 'subtype', 'full_name',
@@ -1246,6 +1276,19 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
 
     await writeAuditLog(supabase, user, 'restore_backup', 'database', null, {
       results,
+    });
+
+    const serialized = JSON.stringify(req.body?.snapshot || {});
+    const checksum = crypto.createHash('sha256').update(serialized).digest('hex');
+    await supabase.from('backup_snapshots_log').insert({
+      operation: 'restore_executed',
+      record_count: results.records.restored,
+      collection_count: results.collections.restored,
+      size_bytes: Buffer.byteLength(serialized, 'utf8'),
+      sha256_checksum: checksum,
+      verified: results.records.error === null && results.collections.error === null,
+      performed_by: user.email || user.uid,
+      notes: `Restored ${results.records.restored} records, ${results.collections.restored} collections.`,
     });
 
     return res.json({

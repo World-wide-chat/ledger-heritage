@@ -17,6 +17,7 @@ import {
   HardDrive,
   History,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Loader2,
   Pause,
@@ -39,6 +40,7 @@ import {
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { CommunityContributionCenter } from './CommunityContributionCenter';
 import { BusinessAdminPanel } from './BusinessAdminPanel';
+import { DatabaseExpansionPanel } from './DatabaseExpansionPanel';
 import { isSafeHttpUrl } from '../lib/deepSearch';
 import {
   apiFetchJson,
@@ -50,6 +52,7 @@ import {
 
 type MasterTab =
   | 'overview'
+  | 'expansion'
   | 'connectors'
   | 'records'
   | 'duplicates'
@@ -798,6 +801,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
 
   const navItems: Array<{ id: MasterTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'expansion', label: 'Long-Term Growth', icon: Layers },
     { id: 'connectors', label: 'Connectors', icon: Wifi, badge: m?.erroredSources || undefined },
     { id: 'records', label: 'Records & Export', icon: FileText },
     { id: 'duplicates', label: 'Duplicates', icon: CopyCheck, badge: m?.pendingDuplicates || undefined },
@@ -1508,7 +1512,24 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
               >
                 {scanningDups ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CopyCheck className="w-3.5 h-3.5" />}
-                Scan for Duplicates
+                Scan Exact Hashes
+              </button>
+              <button
+                type="button"
+                disabled={scanningDups}
+                onClick={async () => {
+                  try {
+                    const out = await apiFetchJson<{ message: string }>('/api/historical-db/admin/expansion/duplicates/scan-fuzzy', { method: 'POST' });
+                    onBannerNotice(out.message);
+                    await refreshAll();
+                  } catch (err) {
+                    onBannerError(err instanceof Error ? err.message : 'Fuzzy scan failed.');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                Fuzzy Phonetic Scan
               </button>
             </div>
           </div>
@@ -2002,6 +2023,15 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
 
       {/* 11. STEP 13 MEMBERSHIP & BUSINESS ANALYTICS */}
       {tab === 'business' && <BusinessAdminPanel />}
+
+      {/* 12. STEP 15 LONG-TERM DATABASE EXPANSION & GOVERNANCE */}
+      {tab === 'expansion' && (
+        <DatabaseExpansionPanel
+          onSuccess={onBannerNotice}
+          onError={onBannerError}
+          onDownloadBackup={() => void handleDownloadBackup()}
+        />
+      )}
 
       {/* MODAL: Edit Source Connector */}
       {editingSource && (
