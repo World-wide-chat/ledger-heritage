@@ -222,7 +222,7 @@ interface VerifiedUser {
 
 function getSupabaseConfig(): { url: string; serviceKey: string } | null {
   let url = (process.env.SUPABASE_URL || '').trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const serviceKey = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
   if (!url && process.env.DATABASE_URL) {
     try {
