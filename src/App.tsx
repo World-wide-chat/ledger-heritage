@@ -60,6 +60,14 @@ import {
   parsePublicDiscoveryPath,
   type PublicDiscoveryRoute,
 } from './components/PublicGenealogyDiscovery';
+import { MembershipPortal, type MembershipPortalTab } from './components/MembershipPortal';
+import {
+  fetchMembershipMe,
+  fetchMembershipPlans,
+  formatTierLabel,
+  syncMembershipAccount,
+  verifyPayPalCheckoutSession,
+} from './lib/membershipClient';
 import { applyPageSeo } from './lib/seo';
 import type { DeepSearchPreset, SearchCategory } from './lib/deepSearch';
 import {
@@ -100,6 +108,7 @@ import type {
   Hint,
   ImmigrationVoyage,
   Marriage,
+  MembershipTier,
   MilitaryRecord,
   NewspaperClipping,
   OralInterview,
@@ -173,6 +182,10 @@ function AppShell() {
   const [showCollabExportModal, setShowCollabExportModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [importDefaultMode, setImportDefaultMode] = useState<'new-tree' | 'merge-active'>('new-tree');
+  const [membershipPortalTab, setMembershipPortalTab] = useState<MembershipPortalTab | null>(null);
+  const [membershipTier, setMembershipTier] = useState<MembershipTier>('free');
+  const [isBusinessAdmin, setIsBusinessAdmin] = useState(false);
+  const [paypalPaymentUrl, setPaypalPaymentUrl] = useState<string>('https://www.sandbox.paypal.com/ncp/payment/PVC2AXZM8GUX6');
   const [timelineSubView, setTimelineSubView] = useState<TimelineSubView>('timeline');
   const [timelineNavCategory, setTimelineNavCategory] = useState<SubNavCategory>('all');
   const [timelinePersonFilter, setTimelinePersonFilter] = useState<string>('all');
@@ -324,7 +337,8 @@ function AppShell() {
       !showDuplicatesModal &&
       !showHealthModal &&
       !showSuggestionsModal &&
-      !showActivityModal
+      !showActivityModal &&
+      !membershipPortalTab
     )
       return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -334,6 +348,7 @@ function AppShell() {
         setShowHealthModal(false);
         setShowSuggestionsModal(false);
         setShowActivityModal(false);
+        setMembershipPortalTab(null);
         setIsCreatingPerson(false);
         setRelationSeed(null);
       }
@@ -346,6 +361,7 @@ function AppShell() {
     showHealthModal,
     showSuggestionsModal,
     showActivityModal,
+    membershipPortalTab,
   ]);
 
   // Clear undo/redo when switching trees
@@ -373,9 +389,16 @@ function AppShell() {
     }
   }, [isDark]);
 
-  // Startup connection check
+  // Startup connection check & PayPal hosted payment link sync
   useEffect(() => {
     testConnection();
+    void fetchMembershipPlans()
+      .then((res) => {
+        if (res.paymentProvider?.hostedPaymentUrl) {
+          setPaypalPaymentUrl(res.paymentProvider.hostedPaymentUrl);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const applyCloudWorkspaceState = useCallback((cloud: CloudWorkspaceState) => {
@@ -565,6 +588,78 @@ function AppShell() {
           workspaceHydratedRef.current = user.uid;
           setWorkspaceHydratedForUid(user.uid);
         }
+
+        // 3. Sync membership account & verify any returning PayPal subscription approval
+        void (async () => {
+          try {
+            await syncMembershipAccount(user.displayName || 'Family Historian');
+            const params = new URLSearchParams(window.location.search);
+            const checkoutStatus = params.get('membership_checkout');
+            const paypalSubscriptionId = params.get('subscription_id');
+            if (checkoutStatus === 'success' && paypalSubscriptionId) {
+              try {
+                const verified = await verifyPayPalCheckoutSession(paypalSubscriptionId);
+                if (active) {
+                  setToast({
+                    message: `PayPal membership updated: ${formatTierLabel(verified.planTier)}`,
+                    showUndo: false,
+                  });
+                  setMembershipPortalTab('billing');
+                }
+              } catch (verifyErr) {
+                if (active) {
+                  setToast({
+                    message:
+                      verifyErr instanceof Error
+                        ? verifyErr.message
+                        : 'Unable to verify PayPal subscription yet.',
+                    showUndo: false,
+                  });
+                  setMembershipPortalTab('billing');
+                }
+              }
+              params.delete('membership_checkout');
+              params.delete('subscription_id');
+              params.delete('ba_token');
+              params.delete('token');
+              const cleanQs = params.toString();
+              window.history.replaceState(
+                null,
+                '',
+                window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash
+              );
+            } else if (checkoutStatus === 'canceled') {
+              params.delete('membership_checkout');
+              params.delete('subscription_id');
+              params.delete('ba_token');
+              params.delete('token');
+              const cleanQs = params.toString();
+              window.history.replaceState(
+                null,
+                '',
+                window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash
+              );
+              if (active) {
+                setToast({
+                  message: 'PayPal checkout canceled. Your current membership was unchanged.',
+                  showUndo: false,
+                });
+                setMembershipPortalTab('plans');
+              }
+            }
+
+            const me = await fetchMembershipMe();
+            if (active) {
+              setMembershipTier(me.entitlements.effectiveTier);
+              setIsBusinessAdmin(me.entitlements.isAdmin);
+              if (me.paymentProvider?.hostedPaymentUrl) {
+                setPaypalPaymentUrl(me.paymentProvider.hostedPaymentUrl);
+              }
+            }
+          } catch {
+            // Non-blocking if backend or membership DB is not configured yet
+          }
+        })();
       } else {
         // Signed out: clear in-memory UI only (never wipe saved per-user state)
         workspaceHydratedRef.current = null;
@@ -577,6 +672,9 @@ function AppShell() {
         setActiveTreeId(null);
         setSelectedPersonId(null);
         setShowProfileModal(false);
+        setMembershipPortalTab(null);
+        setMembershipTier('free');
+        setIsBusinessAdmin(false);
         setIsCreatingPerson(false);
         setRelationSeed(null);
         setSection('home');
@@ -1220,6 +1318,17 @@ function AppShell() {
                 {navItem.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setMembershipPortalTab(firebaseUser ? 'account' : 'plans')}
+              className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors cursor-pointer ${
+                membershipPortalTab
+                  ? 'text-emerald-900 dark:text-emerald-400 border-b-2 border-emerald-900 dark:border-emerald-400'
+                  : 'hover:text-zinc-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              {firebaseUser ? 'Account' : 'Membership'}
+            </button>
           </nav>
 
           {/* Zone 3: 1 Primary Action */}
@@ -1304,6 +1413,17 @@ function AppShell() {
             {navItem.label}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setMembershipPortalTab(firebaseUser ? 'account' : 'plans')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 ${
+            membershipPortalTab
+              ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+              : 'text-zinc-600 dark:text-zinc-300'
+          }`}
+        >
+          {firebaseUser ? 'Account' : 'Plans'}
+        </button>
       </div>
 
       {/* Workspace Sub-Toolbar when inside an active workspace section */}
@@ -1361,11 +1481,11 @@ function AppShell() {
               </button>
               <button
                 type="button"
-                onClick={handleGoToPayment}
+                onClick={() => setMembershipPortalTab('plans')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 text-zinc-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <CreditCard className="w-3.5 h-3.5" />
-                Payment
+                Account &amp; Plans ({formatTierLabel(membershipTier)})
               </button>
               <button
                 type="button"
@@ -1469,6 +1589,10 @@ function AppShell() {
             }}
             onOpenDocPage={openPublicPage}
             onOpenPublicDiscovery={(route) => navigateDiscovery(route || { view: 'landing' })}
+            membershipTier={membershipTier}
+            isBusinessAdmin={isBusinessAdmin}
+            paypalPaymentUrl={paypalPaymentUrl}
+            onOpenMembership={(tab) => setMembershipPortalTab(tab || 'account')}
           />
         )}
 
@@ -1914,6 +2038,28 @@ function AppShell() {
         />
       )}
 
+      {membershipPortalTab && (
+        <MembershipPortal
+          user={userSummary}
+          initialTab={membershipPortalTab}
+          treesCount={trees.length}
+          hasActiveTree={Boolean(activeTree)}
+          onSignIn={handleSignIn}
+          onOpenTreeCollaborate={() => setShowCollabExportModal(true)}
+          onClose={() => {
+            setMembershipPortalTab(null);
+            if (firebaseUser) {
+              void fetchMembershipMe()
+                .then((me) => {
+                  setMembershipTier(me.entitlements.effectiveTier);
+                  setIsBusinessAdmin(me.entitlements.isAdmin);
+                })
+                .catch(() => {});
+            }
+          }}
+        />
+      )}
+
       {/* Institutional Multi-Column Footer */}
       <footer className="border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#10151D] py-10 px-6 text-xs text-zinc-600 dark:text-zinc-400">
         <div className="max-w-[1440px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
@@ -1982,6 +2128,15 @@ function AppShell() {
                   className="hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                 >
                   Open Web Archives
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setMembershipPortalTab(firebaseUser ? 'account' : 'plans')}
+                  className="hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                >
+                  Membership &amp; Account
                 </button>
               </li>
               <li>

@@ -114,12 +114,14 @@ service cloud.firestore {
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'workspaceState', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'bio', 'researchFocus', 'workspaceState', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isBoundedString(data.displayName, 1, 120)
         && isBoundedString(data.email, 3, 180)
         && (!('photoUrl' in data) || isBoundedString(data.photoUrl, 0, 500))
+        && (!('bio' in data) || isBoundedString(data.bio, 0, 500))
+        && (!('researchFocus' in data) || isBoundedString(data.researchFocus, 0, 160))
         && (!('workspaceState' in data) || isValidWorkspaceState(data.workspaceState))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -756,6 +758,8 @@ service cloud.firestore {
         && (
           // Action: Profile identity sync
           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt'])
+          // Action: Member account profile bio & research focus update
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'researchFocus', 'updatedAt'])
           // Action: Workspace restoration state sync
           || incoming().diff(existing()).affectedKeys().hasOnly(['workspaceState', 'updatedAt'])
         );

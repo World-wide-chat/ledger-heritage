@@ -84,14 +84,45 @@ service cloud.firestore {
     }
 
     // --- Entity Validation Helpers ---
+    function isValidWorkspaceState(ws) {
+      return ws is map
+        && ws.keys().size() <= 16
+        && ws.keys().hasOnly([
+          'section', 'activeTreeId', 'selectedPersonId', 'showProfileModal',
+          'inspectorTab', 'timelineSubView', 'timelineNavCategory',
+          'timelinePersonFilter', 'timelineShowHistorical',
+          'treeViewMode', 'treeColorMode', 'isDark',
+          'dnaSideFilter', 'archiveCategory', 'archiveDeepMode', 'savedAtMs'
+        ])
+        && (!('section' in ws) || ws.section in ['home', 'tree', 'timeline', 'dna', 'archives'])
+        && (!('activeTreeId' in ws) || isBoundedString(ws.activeTreeId, 0, 128))
+        && (!('selectedPersonId' in ws) || isBoundedString(ws.selectedPersonId, 0, 128))
+        && (!('showProfileModal' in ws) || ws.showProfileModal is bool)
+        && (!('inspectorTab' in ws) || ws.inspectorTab in ['profile', 'family', 'sources', 'photos', 'audio', 'tasks', 'notes', 'hints'])
+        && (!('timelineSubView' in ws) || isBoundedString(ws.timelineSubView, 0, 40))
+        && (!('timelineNavCategory' in ws) || ws.timelineNavCategory in ['all', 'life', 'records', 'lineage', 'keepsakes', 'planning'])
+        && (!('timelinePersonFilter' in ws) || isBoundedString(ws.timelinePersonFilter, 0, 128))
+        && (!('timelineShowHistorical' in ws) || ws.timelineShowHistorical is bool)
+        && (!('treeViewMode' in ws) || ws.treeViewMode in ['tree', 'pedigree', 'fan', 'descendant'])
+        && (!('treeColorMode' in ws) || ws.treeColorMode in ['default', 'surname', 'line'])
+        && (!('isDark' in ws) || ws.isDark is bool)
+        && (!('dnaSideFilter' in ws) || ws.dnaSideFilter in ['all', 'paternal', 'maternal', 'both', 'unknown'])
+        && (!('archiveCategory' in ws) || isBoundedString(ws.archiveCategory, 0, 40))
+        && (!('archiveDeepMode' in ws) || ws.archiveDeepMode is bool)
+        && (!('savedAtMs' in ws) || (ws.savedAtMs is number && ws.savedAtMs >= 0));
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'bio', 'researchFocus', 'workspaceState', 'createdAt', 'updatedAt'])
         && data.uid == userId
         && data.uid == request.auth.uid
         && isBoundedString(data.displayName, 1, 120)
         && isBoundedString(data.email, 3, 180)
         && (!('photoUrl' in data) || isBoundedString(data.photoUrl, 0, 500))
+        && (!('bio' in data) || isBoundedString(data.bio, 0, 500))
+        && (!('researchFocus' in data) || isBoundedString(data.researchFocus, 0, 160))
+        && (!('workspaceState' in data) || isValidWorkspaceState(data.workspaceState))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -249,6 +280,390 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidResearchTask(data, taskId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'title', 'priority', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'title', 'notes', 'priority', 'status', 'linkedCitationId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == taskId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.title, 1, 180)
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && data.priority in ['low', 'medium', 'high']
+        && data.status in ['open', 'done']
+        && (!('linkedCitationId' in data) || isBoundedString(data.linkedCitationId, 0, 128))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAudioMemory(data, audioId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'title', 'audioData', 'mimeType', 'durationSec', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'title', 'audioData', 'mimeType', 'durationSec', 'transcript', 'uploadedBy', 'createdAt'])
+        && data.id == audioId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.audioData, 1, 700000)
+        && isBoundedString(data.mimeType, 5, 80)
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 600
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHeirloom(data, heirloomId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'category', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'category', 'originYear', 'caretaker', 'location', 'story', 'imageData', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == heirloomId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && data.category in ['letter', 'recipe', 'military', 'jewelry', 'book', 'photo', 'other']
+        && (!('originYear' in data) || isBoundedString(data.originYear, 0, 40))
+        && (!('caretaker' in data) || isBoundedString(data.caretaker, 0, 120))
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('story' in data) || isBoundedString(data.story, 0, 4000))
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileComment(data, commentId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'authorId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'authorId', 'authorName', 'text', 'createdAt'])
+        && data.id == commentId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isValidId(data.authorId)
+        && isBoundedString(data.authorName, 1, 120)
+        && isBoundedString(data.text, 1, 1500)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityEntry(data, activityId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'actorId', 'actorName', 'action', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'actorId', 'actorName', 'action', 'summary', 'personId', 'createdAt'])
+        && data.id == activityId
+        && data.treeId == treeId
+        && isValidId(data.actorId)
+        && isBoundedString(data.actorName, 1, 120)
+        && isBoundedString(data.action, 1, 60)
+        && isBoundedString(data.summary, 1, 300)
+        && (!('personId' in data) || isBoundedString(data.personId, 0, 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDnaBranchLink(data, linkId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'matchName', 'sharedCm', 'side', 'predictedRelation', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'matchName', 'sharedCm', 'side', 'predictedRelation', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == linkId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.matchName, 1, 120)
+        && data.sharedCm is number && data.sharedCm >= 0 && data.sharedCm <= 3600
+        && data.side in ['paternal', 'maternal', 'both', 'unknown']
+        && isBoundedString(data.predictedRelation, 1, 80)
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecipe(data, recipeId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'category', 'ingredients', 'instructions', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'category', 'ingredients', 'instructions', 'originYear', 'tradition', 'servings', 'imageData', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == recipeId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && data.category in ['appetizer', 'main', 'side', 'bread', 'dessert', 'drink', 'sauce', 'other']
+        && isBoundedString(data.ingredients, 1, 6000)
+        && isBoundedString(data.instructions, 1, 6000)
+        && (!('originYear' in data) || isBoundedString(data.originYear, 0, 40))
+        && (!('tradition' in data) || isBoundedString(data.tradition, 0, 1000))
+        && (!('servings' in data) || isBoundedString(data.servings, 0, 40))
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBurialRecord(data, burialId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'cemeteryName', 'isVeteran', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'cemeteryName', 'cemeteryLocation', 'plotInfo', 'burialDate', 'inscription', 'isVeteran', 'imageData', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == burialId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.cemeteryName, 1, 160)
+        && (!('cemeteryLocation' in data) || isBoundedString(data.cemeteryLocation, 0, 140))
+        && (!('plotInfo' in data) || isBoundedString(data.plotInfo, 0, 120))
+        && (!('burialDate' in data) || isBoundedString(data.burialDate, 0, 40))
+        && (!('inscription' in data) || isBoundedString(data.inscription, 0, 1200))
+        && data.isVeteran is bool
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilitaryRecord(data, recordId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'conflict', 'branch', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'conflict', 'branch', 'rank', 'unit', 'serviceDates', 'stations', 'medals', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == recordId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && isBoundedString(data.conflict, 1, 100)
+        && isBoundedString(data.branch, 1, 100)
+        && (!('rank' in data) || isBoundedString(data.rank, 0, 100))
+        && (!('unit' in data) || isBoundedString(data.unit, 0, 140))
+        && (!('serviceDates' in data) || isBoundedString(data.serviceDates, 0, 80))
+        && (!('stations' in data) || isBoundedString(data.stations, 0, 200))
+        && (!('medals' in data) || isBoundedString(data.medals, 0, 300))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1000))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyEvent(data, eventId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'eventType', 'eventDate', 'rsvps', 'checklist', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'eventType', 'eventDate', 'location', 'description', 'rsvps', 'checklist', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == eventId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && data.eventType in ['reunion', 'birthday', 'anniversary', 'memorial', 'holiday', 'other']
+        && isBoundedString(data.eventDate, 1, 40)
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('description' in data) || isBoundedString(data.description, 0, 1000))
+        && data.rsvps is map && data.rsvps.keys().size() <= 40
+        && isStringList(data.checklist, 40)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHealthTrait(data, traitId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'category', 'title', 'inherited', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'category', 'title', 'details', 'ageOfOnset', 'inherited', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == traitId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && data.category in ['condition', 'allergy', 'trait', 'blood_type', 'longevity', 'other']
+        && isBoundedString(data.title, 1, 140)
+        && (!('details' in data) || isBoundedString(data.details, 0, 1500))
+        && (!('ageOfOnset' in data) || isBoundedString(data.ageOfOnset, 0, 40))
+        && data.inherited is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeCapsule(data, capsuleId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'recipientName', 'unlockDate', 'message', 'linkedPersonIds', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'recipientName', 'milestone', 'unlockDate', 'message', 'linkedPersonIds', 'authorId', 'authorName', 'createdAt', 'updatedAt'])
+        && data.id == capsuleId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.recipientName, 1, 120)
+        && (!('milestone' in data) || isBoundedString(data.milestone, 0, 120))
+        && isBoundedString(data.unlockDate, 1, 40)
+        && isBoundedString(data.message, 1, 8000)
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.authorId)
+        && isBoundedString(data.authorName, 1, 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResidence(data, residenceId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'label', 'homeType', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'label', 'address', 'cityRegion', 'yearsLived', 'homeType', 'notes', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == residenceId
+        && data.treeId == treeId
+        && isBoundedString(data.label, 1, 140)
+        && (!('address' in data) || isBoundedString(data.address, 0, 200))
+        && (!('cityRegion' in data) || isBoundedString(data.cityRegion, 0, 140))
+        && (!('yearsLived' in data) || isBoundedString(data.yearsLived, 0, 60))
+        && data.homeType in ['house', 'farm', 'apartment', 'ranch', 'homestead', 'other']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1500))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoyage(data, voyageId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'shipOrRoute', 'departurePort', 'arrivalPort', 'departureDate', 'arrivalDate', 'naturalizationDate', 'manifestNotes', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == voyageId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && (!('shipOrRoute' in data) || isBoundedString(data.shipOrRoute, 0, 140))
+        && (!('departurePort' in data) || isBoundedString(data.departurePort, 0, 140))
+        && (!('arrivalPort' in data) || isBoundedString(data.arrivalPort, 0, 140))
+        && (!('departureDate' in data) || isBoundedString(data.departureDate, 0, 40))
+        && (!('arrivalDate' in data) || isBoundedString(data.arrivalDate, 0, 40))
+        && (!('naturalizationDate' in data) || isBoundedString(data.naturalizationDate, 0, 40))
+        && (!('manifestNotes' in data) || isBoundedString(data.manifestNotes, 0, 2000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradition(data, traditionId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'category', 'story', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'category', 'seasonOrOccasion', 'originBranch', 'story', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == traditionId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 140)
+        && data.category in ['holiday', 'saying', 'ritual', 'music', 'craft', 'other']
+        && (!('seasonOrOccasion' in data) || isBoundedString(data.seasonOrOccasion, 0, 100))
+        && (!('originBranch' in data) || isBoundedString(data.originBranch, 0, 120))
+        && isBoundedString(data.story, 1, 3000)
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInterview(data, interviewId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'promptCategory', 'question', 'answer', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'promptCategory', 'question', 'answer', 'interviewDate', 'interviewerName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == interviewId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && data.promptCategory in ['childhood', 'family_lore', 'traditions', 'work_life', 'wisdom', 'other']
+        && isBoundedString(data.question, 1, 300)
+        && isBoundedString(data.answer, 1, 4000)
+        && (!('interviewDate' in data) || isBoundedString(data.interviewDate, 0, 40))
+        && (!('interviewerName' in data) || isBoundedString(data.interviewerName, 0, 120))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data, contactId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'fullName', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'fullName', 'relationshipNote', 'phone', 'email', 'mailingAddress', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == contactId
+        && data.treeId == treeId
+        && (!('personId' in data) || isBoundedString(data.personId, 0, 128))
+        && isBoundedString(data.fullName, 1, 120)
+        && (!('relationshipNote' in data) || isBoundedString(data.relationshipNote, 0, 80))
+        && (!('phone' in data) || isBoundedString(data.phone, 0, 40))
+        && (!('email' in data) || isBoundedString(data.email, 0, 160))
+        && (!('mailingAddress' in data) || isBoundedString(data.mailingAddress, 0, 240))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 600))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClipping(data, clippingId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'clippingType', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'clippingType', 'publication', 'publishDate', 'transcript', 'sourceUrl', 'imageData', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == clippingId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 160)
+        && data.clippingType in ['obituary', 'wedding', 'birth', 'article', 'other']
+        && (!('publication' in data) || isBoundedString(data.publication, 0, 140))
+        && (!('publishDate' in data) || isBoundedString(data.publishDate, 0, 40))
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilestone(data, milestoneId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'personId', 'milestoneType', 'title', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'milestoneType', 'title', 'institution', 'yearRange', 'location', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == milestoneId
+        && data.treeId == treeId
+        && isValidId(data.personId)
+        && data.milestoneType in ['school', 'degree', 'apprenticeship', 'job', 'business', 'award', 'other']
+        && isBoundedString(data.title, 1, 140)
+        && (!('institution' in data) || isBoundedString(data.institution, 0, 160))
+        && (!('yearRange' in data) || isBoundedString(data.yearRange, 0, 60))
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1500))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSearchLog(data, logId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'repository', 'searchQuery', 'outcome', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'personId', 'repository', 'searchQuery', 'searchDate', 'outcome', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == logId
+        && data.treeId == treeId
+        && (!('personId' in data) || isBoundedString(data.personId, 0, 128))
+        && isBoundedString(data.repository, 1, 160)
+        && isBoundedString(data.searchQuery, 1, 240)
+        && (!('searchDate' in data) || isBoundedString(data.searchDate, 0, 40))
+        && data.outcome in ['found', 'not_found', 'in_progress', 'needs_followup']
+        && (!('notes' in data) || isBoundedString(data.notes, 0, 1500))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEstateRecord(data, estateId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'title', 'recordType', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'title', 'recordType', 'recordDate', 'location', 'valueNote', 'transcript', 'imageData', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == estateId
+        && data.treeId == treeId
+        && isBoundedString(data.title, 1, 160)
+        && data.recordType in ['will', 'deed', 'probate', 'inventory', 'trust', 'other']
+        && (!('recordDate' in data) || isBoundedString(data.recordDate, 0, 40))
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('valueNote' in data) || isBoundedString(data.valueNote, 0, 120))
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyPet(data, petId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'name', 'species', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'name', 'species', 'breed', 'yearsLived', 'story', 'imageData', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == petId
+        && data.treeId == treeId
+        && isBoundedString(data.name, 1, 80)
+        && data.species in ['dog', 'cat', 'horse', 'bird', 'farm', 'other']
+        && (!('breed' in data) || isBoundedString(data.breed, 0, 80))
+        && (!('yearsLived' in data) || isBoundedString(data.yearsLived, 0, 60))
+        && (!('story' in data) || isBoundedString(data.story, 0, 2000))
+        && (!('imageData' in data) || isBoundedString(data.imageData, 0, 360000))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyLandmark(data, landmarkId, treeId) {
+      return data.keys().hasAll(['id', 'treeId', 'name', 'placeType', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'treeId', 'name', 'placeType', 'location', 'eraYears', 'story', 'linkedPersonIds', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.id == landmarkId
+        && data.treeId == treeId
+        && isBoundedString(data.name, 1, 140)
+        && data.placeType in ['town', 'church', 'school', 'farm', 'courthouse', 'gathering', 'other']
+        && (!('location' in data) || isBoundedString(data.location, 0, 140))
+        && (!('eraYears' in data) || isBoundedString(data.eraYears, 0, 60))
+        && (!('story' in data) || isBoundedString(data.story, 0, 2500))
+        && isStringList(data.linkedPersonIds, 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidDnaProfile(data, dnaId) {
       return data.keys().hasAll(['id', 'ownerId', 'ownerName', 'kitLabel', 'snpCount', 'ethnicityBreakdown', 'signatureVector', 'discoverable', 'createdAt'])
         && data.keys().hasOnly(['id', 'ownerId', 'ownerName', 'kitLabel', 'provider', 'snpCount', 'haplogroupMtdna', 'haplogroupYdna', 'topRegion', 'ethnicityBreakdown', 'signatureVector', 'discoverable', 'createdAt'])
@@ -296,6 +711,32 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidArchiveRecord(data, recordId) {
+      return data.keys().hasAll(['id', 'ownerId', 'isPublic', 'fullName', 'recordType', 'linkedNames', 'tags', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
+          'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
+          'transcript', 'linkedNames', 'tags', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && isValidId(data.ownerId)
+        && data.isPublic is bool
+        && isBoundedString(data.fullName, 1, 160)
+        && data.recordType in ['census', 'birth', 'marriage', 'death', 'military', 'newspaper', 'immigration', 'directory', 'probate', 'other']
+        && (!('eventDate' in data) || isBoundedString(data.eventDate, 0, 60))
+        && (!('eventYear' in data) || (data.eventYear is number && data.eventYear >= 1000 && data.eventYear <= 2100))
+        && (!('location' in data) || isBoundedString(data.location, 0, 160))
+        && (!('collectionTitle' in data) || isBoundedString(data.collectionTitle, 0, 200))
+        && (!('repository' in data) || isBoundedString(data.repository, 0, 160))
+        && (!('referenceCode' in data) || isBoundedString(data.referenceCode, 0, 120))
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && isStringList(data.linkedNames, 20)
+        && isStringList(data.tags, 15)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Private User Profiles (PII Isolated)
@@ -314,7 +755,14 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+        && (
+          // Action: Profile identity sync
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt'])
+          // Action: Member account profile bio & research focus update
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'researchFocus', 'updatedAt'])
+          // Action: Workspace restoration state sync
+          || incoming().diff(existing()).affectedKeys().hasOnly(['workspaceState', 'updatedAt'])
+        );
       allow delete: if false;
     }
 
@@ -611,6 +1059,665 @@ service cloud.firestore {
 
         allow delete: if isValidId(treeId) && isValidId(hintId) && isTreeEditor(treeId);
       }
+
+      // Research Tasks / Brick-Wall Tracker Subcollection
+      match /tasks/{taskId} {
+        allow get: if isValidId(treeId) && isValidId(taskId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(taskId)
+          && isTreeEditorForCreate(treeId)
+          && isValidResearchTask(incoming(), taskId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(taskId)
+          && isTreeEditor(treeId)
+          && isValidResearchTask(incoming(), taskId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'notes', 'priority', 'status', 'linkedCitationId', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(taskId) && isTreeEditor(treeId);
+      }
+
+      // Oral History Audio Memories Subcollection
+      match /audioMemories/{audioId} {
+        allow get: if isValidId(treeId) && isValidId(audioId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(audioId)
+          && isTreeEditorForCreate(treeId)
+          && isValidAudioMemory(incoming(), audioId, treeId)
+          && incoming().uploadedBy == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(audioId)
+          && isTreeEditor(treeId)
+          && isValidAudioMemory(incoming(), audioId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().uploadedBy == existing().uploadedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'transcript']);
+
+        allow delete: if isValidId(treeId) && isValidId(audioId) && isTreeEditor(treeId);
+      }
+
+      // Heirloom & Artifact Vault Subcollection
+      match /heirlooms/{heirloomId} {
+        allow get: if isValidId(treeId) && isValidId(heirloomId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(heirloomId)
+          && isTreeEditorForCreate(treeId)
+          && isValidHeirloom(incoming(), heirloomId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(heirloomId)
+          && isTreeEditor(treeId)
+          && isValidHeirloom(incoming(), heirloomId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'originYear', 'caretaker', 'location', 'story', 'imageData', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(heirloomId) && isTreeEditor(treeId);
+      }
+
+      // Collaborative Profile Comments Subcollection
+      match /comments/{commentId} {
+        allow get: if isValidId(treeId) && isValidId(commentId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(commentId)
+          && isTreeMember(treeId)
+          && isVerifiedUser()
+          && isValidProfileComment(incoming(), commentId, treeId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(treeId)
+          && isValidId(commentId)
+          && (isTreeOwner(treeId) || (isSignedIn() && existing().authorId == request.auth.uid));
+      }
+
+      // Collaborative Tree Activity Feed (append-only)
+      match /activity/{activityId} {
+        allow get: if isValidId(treeId) && isValidId(activityId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(activityId)
+          && isTreeMember(treeId)
+          && isVerifiedUser()
+          && isValidActivityEntry(incoming(), activityId, treeId)
+          && incoming().actorId == request.auth.uid
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isValidId(treeId) && isValidId(activityId) && isTreeOwner(treeId);
+      }
+
+      // DNA Branch Triangulation Links Subcollection
+      match /dnaLinks/{linkId} {
+        allow get: if isValidId(treeId) && isValidId(linkId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(linkId)
+          && isTreeEditorForCreate(treeId)
+          && isValidDnaBranchLink(incoming(), linkId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(linkId)
+          && isTreeEditor(treeId)
+          && isValidDnaBranchLink(incoming(), linkId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'matchName', 'sharedCm', 'side', 'predictedRelation', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(linkId) && isTreeEditor(treeId);
+      }
+
+      // Heritage Family Recipes Subcollection
+      match /recipes/{recipeId} {
+        allow get: if isValidId(treeId) && isValidId(recipeId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(recipeId)
+          && isTreeEditorForCreate(treeId)
+          && isValidRecipe(incoming(), recipeId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(recipeId)
+          && isTreeEditor(treeId)
+          && isValidRecipe(incoming(), recipeId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'ingredients', 'instructions', 'originYear', 'tradition', 'servings', 'imageData', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(recipeId) && isTreeEditor(treeId);
+      }
+
+      // Cemetery & Burial Records Subcollection
+      match /burials/{burialId} {
+        allow get: if isValidId(treeId) && isValidId(burialId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(burialId)
+          && isTreeEditorForCreate(treeId)
+          && isValidBurialRecord(incoming(), burialId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(burialId)
+          && isTreeEditor(treeId)
+          && isValidBurialRecord(incoming(), burialId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'cemeteryName', 'cemeteryLocation', 'plotInfo', 'burialDate', 'inscription', 'isVeteran', 'imageData', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(burialId) && isTreeEditor(treeId);
+      }
+
+      // Military & Service History Records Subcollection
+      match /militaryRecords/{recordId} {
+        allow get: if isValidId(treeId) && isValidId(recordId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(recordId)
+          && isTreeEditorForCreate(treeId)
+          && isValidMilitaryRecord(incoming(), recordId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(recordId)
+          && isTreeEditor(treeId)
+          && isValidMilitaryRecord(incoming(), recordId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'conflict', 'branch', 'rank', 'unit', 'serviceDates', 'stations', 'medals', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(recordId) && isTreeEditor(treeId);
+      }
+
+      // Family Reunion & Event Planner Subcollection
+      match /events/{eventId} {
+        allow get: if isValidId(treeId) && isValidId(eventId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(eventId)
+          && isTreeEditorForCreate(treeId)
+          && isValidFamilyEvent(incoming(), eventId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(eventId)
+          && isTreeMember(treeId)
+          && isVerifiedUser()
+          && isValidFamilyEvent(incoming(), eventId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isTreeEditor(treeId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'eventType', 'eventDate', 'location', 'description', 'rsvps', 'checklist', 'updatedAt'
+            ]))
+            ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['rsvps', 'checklist', 'updatedAt'])
+          );
+
+        allow delete: if isValidId(treeId) && isValidId(eventId) && isTreeEditor(treeId);
+      }
+
+      // Family Health & Traits Log Subcollection
+      match /healthTraits/{traitId} {
+        allow get: if isValidId(treeId) && isValidId(traitId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(traitId)
+          && isTreeEditorForCreate(treeId)
+          && isValidHealthTrait(incoming(), traitId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(traitId)
+          && isTreeEditor(treeId)
+          && isValidHealthTrait(incoming(), traitId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'title', 'details', 'ageOfOnset', 'inherited', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(traitId) && isTreeEditor(treeId);
+      }
+
+      // Future Time Capsule Letters Subcollection
+      match /timeCapsules/{capsuleId} {
+        allow get: if isValidId(treeId) && isValidId(capsuleId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(capsuleId)
+          && isTreeMember(treeId)
+          && isVerifiedUser()
+          && isValidTimeCapsule(incoming(), capsuleId, treeId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(capsuleId)
+          && isVerifiedUser()
+          && (isTreeOwner(treeId) || existing().authorId == request.auth.uid)
+          && isValidTimeCapsule(incoming(), capsuleId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'recipientName', 'milestone', 'unlockDate', 'message', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId)
+          && isValidId(capsuleId)
+          && (isTreeOwner(treeId) || (isSignedIn() && existing().authorId == request.auth.uid));
+      }
+
+      // Family Homes & Residences Subcollection
+      match /residences/{residenceId} {
+        allow get: if isValidId(treeId) && isValidId(residenceId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(residenceId)
+          && isTreeEditorForCreate(treeId)
+          && isValidResidence(incoming(), residenceId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(residenceId)
+          && isTreeEditor(treeId)
+          && isValidResidence(incoming(), residenceId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'address', 'cityRegion', 'yearsLived', 'homeType', 'notes', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(residenceId) && isTreeEditor(treeId);
+      }
+
+      // Immigration & Voyage Log Subcollection
+      match /voyages/{voyageId} {
+        allow get: if isValidId(treeId) && isValidId(voyageId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(voyageId)
+          && isTreeEditorForCreate(treeId)
+          && isValidVoyage(incoming(), voyageId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(voyageId)
+          && isTreeEditor(treeId)
+          && isValidVoyage(incoming(), voyageId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'shipOrRoute', 'departurePort', 'arrivalPort', 'departureDate', 'arrivalDate', 'naturalizationDate', 'manifestNotes', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(voyageId) && isTreeEditor(treeId);
+      }
+
+      // Family Traditions & Sayings Subcollection
+      match /traditions/{traditionId} {
+        allow get: if isValidId(treeId) && isValidId(traditionId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(traditionId)
+          && isTreeEditorForCreate(treeId)
+          && isValidTradition(incoming(), traditionId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(traditionId)
+          && isTreeEditor(treeId)
+          && isValidTradition(incoming(), traditionId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'seasonOrOccasion', 'originBranch', 'story', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(traditionId) && isTreeEditor(treeId);
+      }
+
+      // Oral History Interview Responses Subcollection
+      match /interviews/{interviewId} {
+        allow get: if isValidId(treeId) && isValidId(interviewId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(interviewId)
+          && isTreeEditorForCreate(treeId)
+          && isValidInterview(incoming(), interviewId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(interviewId)
+          && isTreeEditor(treeId)
+          && isValidInterview(incoming(), interviewId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'promptCategory', 'question', 'answer', 'interviewDate', 'interviewerName', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(interviewId) && isTreeEditor(treeId);
+      }
+
+      // Private Family Contact Directory Subcollection
+      match /contacts/{contactId} {
+        allow get: if isValidId(treeId) && isValidId(contactId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(contactId)
+          && isTreeEditorForCreate(treeId)
+          && isValidContact(incoming(), contactId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(contactId)
+          && isTreeEditor(treeId)
+          && isValidContact(incoming(), contactId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'personId', 'fullName', 'relationshipNote', 'phone', 'email', 'mailingAddress', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(contactId) && isTreeEditor(treeId);
+      }
+
+      // Newspaper Clippings & Obituaries Subcollection
+      match /clippings/{clippingId} {
+        allow get: if isValidId(treeId) && isValidId(clippingId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(clippingId)
+          && isTreeEditorForCreate(treeId)
+          && isValidClipping(incoming(), clippingId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(clippingId)
+          && isTreeEditor(treeId)
+          && isValidClipping(incoming(), clippingId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'clippingType', 'publication', 'publishDate', 'transcript', 'sourceUrl', 'imageData', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(clippingId) && isTreeEditor(treeId);
+      }
+
+      // Education & Career Milestones Subcollection
+      match /milestones/{milestoneId} {
+        allow get: if isValidId(treeId) && isValidId(milestoneId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(milestoneId)
+          && isTreeEditorForCreate(treeId)
+          && isValidMilestone(incoming(), milestoneId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(milestoneId)
+          && isTreeEditor(treeId)
+          && isValidMilestone(incoming(), milestoneId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().personId == existing().personId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'milestoneType', 'title', 'institution', 'yearRange', 'location', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(milestoneId) && isTreeEditor(treeId);
+      }
+
+      // Archive Search Log Subcollection
+      match /searchLogs/{logId} {
+        allow get: if isValidId(treeId) && isValidId(logId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(logId)
+          && isTreeEditorForCreate(treeId)
+          && isValidSearchLog(incoming(), logId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(logId)
+          && isTreeEditor(treeId)
+          && isValidSearchLog(incoming(), logId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'personId', 'repository', 'searchQuery', 'searchDate', 'outcome', 'notes', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(logId) && isTreeEditor(treeId);
+      }
+
+      // Wills, Deeds & Estate Ledger Subcollection
+      match /estates/{estateId} {
+        allow get: if isValidId(treeId) && isValidId(estateId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(estateId)
+          && isTreeEditorForCreate(treeId)
+          && isValidEstateRecord(incoming(), estateId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(estateId)
+          && isTreeEditor(treeId)
+          && isValidEstateRecord(incoming(), estateId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'recordType', 'recordDate', 'location', 'valueNote', 'transcript', 'imageData', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(estateId) && isTreeEditor(treeId);
+      }
+
+      // Family Pets & Companions Subcollection
+      match /pets/{petId} {
+        allow get: if isValidId(treeId) && isValidId(petId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(petId)
+          && isTreeEditorForCreate(treeId)
+          && isValidFamilyPet(incoming(), petId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(petId)
+          && isTreeEditor(treeId)
+          && isValidFamilyPet(incoming(), petId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'species', 'breed', 'yearsLived', 'story', 'imageData', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(petId) && isTreeEditor(treeId);
+      }
+
+      // Meaningful Places & Landmarks Subcollection
+      match /landmarks/{landmarkId} {
+        allow get: if isValidId(treeId) && isValidId(landmarkId) && isTreeMember(treeId);
+        allow list: if isValidId(treeId) && isTreeMember(treeId);
+
+        allow create: if isValidId(treeId)
+          && isValidId(landmarkId)
+          && isTreeEditorForCreate(treeId)
+          && isValidFamilyLandmark(incoming(), landmarkId, treeId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(treeId)
+          && isValidId(landmarkId)
+          && isTreeEditor(treeId)
+          && isValidFamilyLandmark(incoming(), landmarkId, treeId)
+          && incoming().id == existing().id
+          && incoming().treeId == existing().treeId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'placeType', 'location', 'eraYears', 'story', 'linkedPersonIds', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(treeId) && isValidId(landmarkId) && isTreeEditor(treeId);
+      }
     }
 
     // 3. DNA Profiles (PII-Free Genetic Matching Directory)
@@ -683,6 +1790,35 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if false;
       }
+    }
+
+    // 5. Historical Records Archive Database (Private Drafts & Publicly Searchable Records)
+    match /archiveRecords/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && (existing().isPublic == true || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+
+      allow create: if isValidId(recordId)
+        && isVerifiedUser()
+        && isValidArchiveRecord(incoming(), recordId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(recordId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidArchiveRecord(incoming(), recordId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
+          'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
+          'transcript', 'linkedNames', 'tags', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(recordId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
     }
   }
 }

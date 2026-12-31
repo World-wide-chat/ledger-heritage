@@ -6,6 +6,7 @@ import {
   Archive,
   CheckCircle2,
   CopyCheck,
+  CreditCard,
   Database,
   Download,
   Edit3,
@@ -37,6 +38,7 @@ import {
 } from 'lucide-react';
 import { AdminCollectionImporter } from './AdminCollectionImporter';
 import { CommunityContributionCenter } from './CommunityContributionCenter';
+import { BusinessAdminPanel } from './BusinessAdminPanel';
 import { isSafeHttpUrl } from '../lib/deepSearch';
 import {
   apiFetchJson,
@@ -56,7 +58,8 @@ type MasterTab =
   | 'licenses'
   | 'jobs_errors'
   | 'backup'
-  | 'collections';
+  | 'collections'
+  | 'business';
 
 interface DashboardMetrics {
   totalRecords: number;
@@ -804,6 +807,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
     { id: 'jobs_errors', label: 'Jobs & Errors', icon: Activity, badge: m?.failedImports || undefined },
     { id: 'backup', label: 'Backup & Restore', icon: Archive },
     { id: 'collections', label: 'Collections & Import', icon: Database },
+    { id: 'business', label: 'Business & Members', icon: CreditCard },
   ];
 
   return (
@@ -1995,6 +1999,9 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
           onBannerNotice={onBannerNotice}
         />
       )}
+
+      {/* 11. STEP 13 MEMBERSHIP & BUSINESS ANALYTICS */}
+      {tab === 'business' && <BusinessAdminPanel />}
 
       {/* MODAL: Edit Source Connector */}
       {editingSource && (

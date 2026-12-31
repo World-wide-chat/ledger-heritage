@@ -480,7 +480,9 @@ function workerJsonParser(req: express.Request, res: express.Response, next: exp
 
   req.on('end', () => {
     if (aborted) return;
-    const raw = Buffer.concat(chunks).toString('utf8').trim();
+    const rawOriginal = Buffer.concat(chunks).toString('utf8');
+    (req as unknown as { rawBody?: string }).rawBody = rawOriginal;
+    const raw = rawOriginal.trim();
     if (!raw) {
       req.body = {};
       return next();
@@ -551,7 +553,15 @@ export function createApp(options: { workerMode?: boolean } = {}) {
   if (options.workerMode) {
     app.use(workerJsonParser);
   } else {
-    app.use(express.json({ limit: '2mb', type: ['application/json', 'application/*+json'] }));
+    app.use(
+      express.json({
+        limit: '2mb',
+        type: ['application/json', 'application/*+json'],
+        verify: (req, _res, buf) => {
+          (req as unknown as { rawBody?: string }).rawBody = buf.toString('utf8');
+        },
+      })
+    );
   }
 
   const fsSessionCookieBase = {

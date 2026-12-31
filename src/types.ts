@@ -81,11 +81,17 @@ export type CitationConfidence = 'primary' | 'secondary' | 'unverified';
 export type HintStatus = 'pending' | 'accepted' | 'dismissed';
 export type TreeRole = 'owner' | 'editor' | 'viewer';
 
+export type MembershipTier = 'free' | 'premium' | 'family';
+export type MembershipStatus = 'free' | 'active' | 'trialing' | 'past_due' | 'canceled' | 'incomplete';
+export type BillingInterval = 'none' | 'month' | 'year';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
   email: string;
   photoUrl?: string;
+  bio?: string;
+  researchFocus?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

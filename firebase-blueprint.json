@@ -9,6 +9,8 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "email": { "type": "string", "minLength": 3, "maxLength": 180 },
         "photoUrl": { "type": "string", "maxLength": 500 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "researchFocus": { "type": "string", "maxLength": 160 },
         "workspaceState": { "type": "object", "description": "Bounded per-user workspace restoration state (active section, tree, person, tabs, chart mode, filters, theme)." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

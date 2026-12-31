@@ -26,7 +26,7 @@ import { createEmptyTree, createStarterChronicle } from '../lib/seedStarterTree'
 import { getOnThisDayEvents, getUpcomingEvents } from '../lib/calendarUtils';
 import type { PublicDocPage } from './PublicCompliancePages';
 import type { PublicDiscoveryRoute } from './PublicGenealogyDiscovery';
-import type { FamilyTree, Marriage, Person, TreeInvite } from '../types';
+import type { FamilyTree, Marriage, MembershipTier, Person, TreeInvite } from '../types';
 
 interface HomeEntryProps {
   user: { uid: string; displayName: string; email: string } | null;
@@ -48,6 +48,10 @@ interface HomeEntryProps {
   onOpenCalendar?: () => void;
   onOpenDocPage?: (page: PublicDocPage) => void;
   onOpenPublicDiscovery?: (route?: PublicDiscoveryRoute) => void;
+  membershipTier?: MembershipTier;
+  isBusinessAdmin?: boolean;
+  paypalPaymentUrl?: string;
+  onOpenMembership?: (tab?: 'account' | 'plans' | 'billing' | 'family' | 'admin') => void;
 }
 
 export const HomeEntry: React.FC<HomeEntryProps> = ({
@@ -70,6 +74,10 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
   onOpenCalendar,
   onOpenDocPage,
   onOpenPublicDiscovery,
+  membershipTier = 'free',
+  isBusinessAdmin = false,
+  paypalPaymentUrl,
+  onOpenMembership,
 }) => {
   const [homeSearch, setHomeSearch] = useState('');
   const [newTreeTitle, setNewTreeTitle] = useState('');
@@ -324,6 +332,15 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
                     Browse Historical Records
                   </button>
                 )}
+                {onOpenMembership && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMembership('plans')}
+                    className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Membership Plans
+                  </button>
+                )}
                 {onOpenDocPage && (
                   <button
                     type="button"
@@ -387,6 +404,16 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
                   >
                     <Globe className="w-4 h-4 text-emerald-800 dark:text-emerald-400" />
                     Browse Historical Records
+                  </button>
+                )}
+
+                {onOpenMembership && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMembership('account')}
+                    className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:border-emerald-800 dark:hover:border-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Account ({membershipTier === 'family' ? 'Family' : membershipTier === 'premium' ? 'Premium' : 'Free'})
                   </button>
                 )}
 
@@ -529,18 +556,45 @@ export const HomeEntry: React.FC<HomeEntryProps> = ({
         id="front-page-payment"
         className="scroll-mt-24 border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-6"
       >
-        <div className="space-y-1 text-center sm:text-left">
+        <div className="space-y-2 text-center sm:text-left">
           <h2 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">
-            Support Heritage Ledger
+            Membership Plans &amp; Support
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-md leading-relaxed">
-            Checkout securely with PayPal, debit, or credit card to support ongoing development and hosting.
+            Manage Free, Premium, and Family memberships, billing receipts, and shared family research groups—or make an optional contribution below.
           </p>
+          {onOpenMembership && (
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenMembership('plans')}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 cursor-pointer"
+              >
+                View Membership Plans
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenMembership('billing')}
+                className="px-3.5 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                Manage Billing &amp; Receipts
+              </button>
+              {isBusinessAdmin && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMembership('admin')}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg border border-emerald-800/40 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-300 cursor-pointer"
+                >
+                  Business Admin Dashboard
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="shrink-0">
           <form
-            action="https://www.sandbox.paypal.com/ncp/payment/PVC2AXZM8GUX6"
+            action={paypalPaymentUrl || 'https://www.sandbox.paypal.com/ncp/payment/PVC2AXZM8GUX6'}
             method="post"
             target="_blank"
             className="inline-grid justify-items-center content-start gap-2"

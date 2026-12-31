@@ -37,6 +37,7 @@ import { registerInternationalRoutes } from './internationalRoutes.ts';
 import { registerCommunityContributionRoutes } from './communityContributionRoutes.ts';
 import { registerMasterAdminRoutes } from './masterAdminRoutes.ts';
 import { registerPublicDiscoveryRoutes } from './publicDiscoveryRoutes.ts';
+import { registerMembershipRoutes } from './membershipRoutes.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -3192,5 +3193,17 @@ export function registerSupabaseArchiveRoutes(app: Express): void {
     getSupabaseClient,
     isUuid,
     cleanStr,
+  });
+
+  // 21. Step 13 Membership, Billing, Family Research Groups & Business Admin System
+  registerMembershipRoutes(app, {
+    getSupabaseClient,
+    verifyFirebaseUser,
+    isAdminUser,
+    writeAuditLog,
+    isMissingColumnError,
+    cleanStr,
+    cleanNullableStr,
+    cleanSafeUrl,
   });
 }
