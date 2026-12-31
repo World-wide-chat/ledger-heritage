@@ -40,6 +40,7 @@ import { registerMasterAdminRoutes } from './masterAdminRoutes.ts';
 import { registerPublicDiscoveryRoutes } from './publicDiscoveryRoutes.ts';
 import { registerMembershipRoutes } from './membershipRoutes.ts';
 import { registerDatabaseExpansionRoutes, type ApiLatencyTracker } from './databaseExpansionRoutes.ts';
+import { registerPgConnectorRoutes } from './supabasePgConnector.ts';
 import {
   extractInternationalNameVariants,
   normalizeInternationalDate,
@@ -220,8 +221,22 @@ interface VerifiedUser {
 }
 
 function getSupabaseConfig(): { url: string; serviceKey: string } | null {
-  const url = (process.env.SUPABASE_URL || '').trim();
+  let url = (process.env.SUPABASE_URL || '').trim();
   const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+  if (!url && process.env.DATABASE_URL) {
+    try {
+      const parsedDbUrl = new URL(process.env.DATABASE_URL);
+      if (parsedDbUrl.hostname.includes('supabase.co')) {
+        const parts = parsedDbUrl.hostname.split('.');
+        if (parts.length >= 3 && parts[0].startsWith('db.')) {
+          const projectRef = parts[0].replace('db.', '');
+          url = `https://${projectRef}.supabase.co`;
+        }
+      }
+    } catch {}
+  }
+
   if (!url || !serviceKey) return null;
   try {
     const parsed = new URL(url);
@@ -3236,5 +3251,10 @@ export function registerSupabaseArchiveRoutes(app: Express, options: { latencyTr
     cleanNullableStr,
     cleanSafeUrl,
     latencyTracker: options.latencyTracker,
+  });
+
+  // 23. Direct PostgreSQL Connection & Migration Routes
+  registerPgConnectorRoutes(app, {
+    requireAdmin,
   });
 }
