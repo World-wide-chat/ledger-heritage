@@ -220,7 +220,12 @@ interface VerifiedUser {
   emailVerified: boolean;
 }
 
+import dotenv from 'dotenv';
+
 function getSupabaseConfig(): { url: string; serviceKey: string } | null {
+  try {
+    dotenv.config({ override: true });
+  } catch {}
   let url = (process.env.SUPABASE_URL || '').trim();
   const serviceKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -779,6 +784,14 @@ export function registerSupabaseArchiveRoutes(app: Express, options: { latencyTr
             .order('display_name', { ascending: true }),
         ]);
 
+      let totalRecs = recCountRes.count ?? 0;
+      if (recCountRes.error) {
+        const ancCountRes = await supabase.from('historical_ancestors').select('id', { count: 'exact', head: true });
+        if (!ancCountRes.error) {
+          totalRecs = ancCountRes.count ?? 0;
+        }
+      }
+
       let integrationRows = intRes.data as Array<{
         provider_key: string;
         display_name: string;
@@ -819,10 +832,16 @@ export function registerSupabaseArchiveRoutes(app: Express, options: { latencyTr
           if (m.id === 'citation') {
             return { ...m, count: citCountRes.count ?? 0 };
           }
-          const c = await supabase
+          let c = await supabase
             .from('historical_records')
             .select('id', { count: 'exact', head: true })
             .eq('module_type', m.id);
+          if (c.error) {
+            c = await supabase
+              .from('historical_ancestors')
+              .select('id', { count: 'exact', head: true })
+              .eq('module_type', m.id);
+          }
           return { ...m, count: c.count ?? 0 };
         })
       );
@@ -840,7 +859,7 @@ export function registerSupabaseArchiveRoutes(app: Express, options: { latencyTr
         migrationVersion: migrationRes.data?.[0]?.version || null,
         isAdmin: adminFlag,
         canBootstrapAdmin,
-        totalRecords: recCountRes.count ?? 0,
+        totalRecords: totalRecs,
         totalCollections: colCountRes.count ?? 0,
         totalRepositories: repoCountRes.count ?? 0,
         connectedSources,
