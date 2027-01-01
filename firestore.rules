@@ -716,7 +716,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'ownerId', 'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
           'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
-          'transcript', 'linkedNames', 'tags', 'createdAt', 'updatedAt'
+          'transcript', 'linkedNames', 'tags', 'collectionId', 'country', 'worldRegion',
+          'birthYear', 'deathYear', 'isLiving', 'licenseNote', 'createdAt', 'updatedAt'
         ])
         && data.id == recordId
         && isValidId(data.ownerId)
@@ -733,6 +734,144 @@ service cloud.firestore {
         && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
         && isStringList(data.linkedNames, 20)
         && isStringList(data.tags, 15)
+        && (!('collectionId' in data) || isBoundedString(data.collectionId, 0, 128))
+        && (!('country' in data) || isBoundedString(data.country, 0, 80))
+        && (!('worldRegion' in data) || isBoundedString(data.worldRegion, 0, 60))
+        && (!('birthYear' in data) || (data.birthYear is number && data.birthYear >= 1000 && data.birthYear <= 2100))
+        && (!('deathYear' in data) || (data.deathYear is number && data.deathYear >= 1000 && data.deathYear <= 2100))
+        && (!('isLiving' in data) || data.isLiving is bool)
+        && (!('licenseNote' in data) || isBoundedString(data.licenseNote, 0, 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isArchiveAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'donaldridley41@gmail.com';
+    }
+
+    function isValidArchiveContribution(data, contributionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'contributorName', 'fullName', 'recordType',
+          'sourceTitle', 'originalLocation', 'licensingInfo',
+          'rightsConfirmed', 'privacyConfirmed', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'contributorName', 'fullName', 'recordType',
+          'eventDate', 'location', 'sourceTitle', 'sourceUrl',
+          'originalLocation', 'licensingInfo', 'transcript',
+          'rightsConfirmed', 'privacyConfirmed', 'status', 'adminNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == contributionId
+        && isValidId(data.ownerId)
+        && isBoundedString(data.contributorName, 1, 120)
+        && isBoundedString(data.fullName, 1, 160)
+        && data.recordType in ['census', 'birth', 'marriage', 'death', 'military', 'newspaper', 'immigration', 'directory', 'probate', 'other']
+        && (!('eventDate' in data) || isBoundedString(data.eventDate, 0, 60))
+        && (!('location' in data) || isBoundedString(data.location, 0, 160))
+        && isBoundedString(data.sourceTitle, 1, 200)
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && isBoundedString(data.originalLocation, 1, 200)
+        && isBoundedString(data.licensingInfo, 1, 200)
+        && (!('transcript' in data) || isBoundedString(data.transcript, 0, 6000))
+        && data.rightsConfirmed is bool
+        && data.privacyConfirmed is bool
+        && data.status in ['pending', 'approved', 'rejected', 'needs_correction']
+        && (!('adminNotes' in data) || isBoundedString(data.adminNotes, 0, 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchiveCollection(data, collectionId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'category', 'isPublic', 'approvalStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'category', 'sourceName', 'sourceUrl',
+          'repositoryName', 'country', 'worldRegion', 'historicalPeriod', 'licenseNote',
+          'isPublic', 'approvalStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.id == collectionId
+        && isValidId(data.ownerId)
+        && isBoundedString(data.title, 1, 180)
+        && (!('description' in data) || isBoundedString(data.description, 0, 1000))
+        && isBoundedString(data.category, 1, 60)
+        && (!('sourceName' in data) || isBoundedString(data.sourceName, 0, 160))
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('repositoryName' in data) || isBoundedString(data.repositoryName, 0, 160))
+        && (!('country' in data) || isBoundedString(data.country, 0, 80))
+        && (!('worldRegion' in data) || isBoundedString(data.worldRegion, 0, 60))
+        && (!('historicalPeriod' in data) || isBoundedString(data.historicalPeriod, 0, 80))
+        && (!('licenseNote' in data) || isBoundedString(data.licenseNote, 0, 200))
+        && data.isPublic is bool
+        && data.approvalStatus in ['pending_review', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchiveMedia(data, mediaId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'documentCategory', 'mimeType', 'originalFilename',
+          'rightsConfirmed', 'allowDownload', 'isLiving', 'isPrivate', 'isPublic',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'documentCategory', 'eventDate', 'eventLocation',
+          'country', 'collectionId', 'sourceTitle', 'sourceUrl', 'referenceCode',
+          'licenseType', 'rightsStatement', 'caption', 'creator', 'mimeType',
+          'originalFilename', 'fileSizeBytes', 'fileData', 'fileUrl', 'taggedPeople',
+          'taggedPlaces', 'rightsConfirmed', 'allowDownload', 'isLiving', 'isPrivate',
+          'isPublic', 'createdAt', 'updatedAt'
+        ])
+        && data.id == mediaId
+        && isValidId(data.ownerId)
+        && isBoundedString(data.title, 1, 180)
+        && isBoundedString(data.documentCategory, 1, 60)
+        && (!('eventDate' in data) || isBoundedString(data.eventDate, 0, 60))
+        && (!('eventLocation' in data) || isBoundedString(data.eventLocation, 0, 160))
+        && (!('country' in data) || isBoundedString(data.country, 0, 80))
+        && (!('collectionId' in data) || isBoundedString(data.collectionId, 0, 128))
+        && (!('sourceTitle' in data) || isBoundedString(data.sourceTitle, 0, 200))
+        && (!('sourceUrl' in data) || isBoundedString(data.sourceUrl, 0, 500))
+        && (!('referenceCode' in data) || isBoundedString(data.referenceCode, 0, 120))
+        && (!('licenseType' in data) || isBoundedString(data.licenseType, 0, 60))
+        && (!('rightsStatement' in data) || isBoundedString(data.rightsStatement, 0, 300))
+        && (!('caption' in data) || isBoundedString(data.caption, 0, 1000))
+        && (!('creator' in data) || isBoundedString(data.creator, 0, 120))
+        && isBoundedString(data.mimeType, 3, 80)
+        && isBoundedString(data.originalFilename, 1, 200)
+        && (!('fileSizeBytes' in data) || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 20971520))
+        && (!('fileData' in data) || isBoundedString(data.fileData, 0, 360000))
+        && (!('fileUrl' in data) || isBoundedString(data.fileUrl, 0, 500))
+        && (!('taggedPeople' in data) || isStringList(data.taggedPeople, 20))
+        && (!('taggedPlaces' in data) || isStringList(data.taggedPlaces, 20))
+        && data.rightsConfirmed is bool
+        && data.allowDownload is bool
+        && data.isLiving is bool
+        && data.isPrivate is bool
+        && data.isPublic is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFamilyGroup(data, groupId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'groupName', 'inviteCode', 'maxSeats',
+          'memberUids', 'invitedEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'groupName', 'description', 'inviteCode',
+          'maxSeats', 'memberUids', 'invitedEmails', 'createdAt', 'updatedAt'
+        ])
+        && data.id == groupId
+        && isValidId(data.ownerUid)
+        && isBoundedString(data.groupName, 1, 120)
+        && (!('description' in data) || isBoundedString(data.description, 0, 500))
+        && isBoundedString(data.inviteCode, 4, 64)
+        && data.maxSeats is number && data.maxSeats >= 1 && data.maxSeats <= 100
+        && isStringList(data.memberUids, 50)
+        && data.ownerUid in data.memberUids
+        && isStringList(data.invitedEmails, 50)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1794,8 +1933,12 @@ service cloud.firestore {
 
     // 5. Historical Records Archive Database (Private Drafts & Publicly Searchable Records)
     match /archiveRecords/{recordId} {
-      allow get: if isValidId(recordId) && isSignedIn() && (existing().isPublic == true || existing().ownerId == request.auth.uid);
-      allow list: if isSignedIn() && (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow get: if isValidId(recordId) && (
+        existing().isPublic == true
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isArchiveAdmin()))
+      );
+      allow list: if resource.data.isPublic == true
+        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isArchiveAdmin()));
 
       allow create: if isValidId(recordId)
         && isVerifiedUser()
@@ -1806,7 +1949,7 @@ service cloud.firestore {
 
       allow update: if isValidId(recordId)
         && isVerifiedUser()
-        && existing().ownerId == request.auth.uid
+        && (existing().ownerId == request.auth.uid || isArchiveAdmin())
         && isValidArchiveRecord(incoming(), recordId)
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
@@ -1815,10 +1958,180 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'isPublic', 'fullName', 'recordType', 'eventDate', 'eventYear',
           'location', 'collectionTitle', 'repository', 'referenceCode', 'sourceUrl',
-          'transcript', 'linkedNames', 'tags', 'updatedAt'
+          'transcript', 'linkedNames', 'tags', 'collectionId', 'country', 'worldRegion',
+          'birthYear', 'deathYear', 'isLiving', 'licenseNote', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(recordId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(recordId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isArchiveAdmin()
+      );
+    }
+
+    // 6. Community Historical Record Contributions (Firestore-backed review queue)
+    match /archiveContributions/{contributionId} {
+      allow get: if isValidId(contributionId) && (
+        existing().status == 'approved'
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isArchiveAdmin()))
+      );
+      allow list: if resource.data.status == 'approved'
+        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isArchiveAdmin()));
+
+      allow create: if isValidId(contributionId)
+        && isVerifiedUser()
+        && isValidArchiveContribution(incoming(), contributionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().rightsConfirmed == true
+        && incoming().privacyConfirmed == true
+        && incoming().status == 'pending'
+        && !('adminNotes' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(contributionId)
+        && isVerifiedUser()
+        && isValidArchiveContribution(incoming(), contributionId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Archive administrator review action
+          (
+            isArchiveAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt'])
+          )
+          ||
+          // Tier 2: Contributor revising their own pending / needs_correction submission
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status in ['pending', 'needs_correction']
+            && incoming().status == 'pending'
+            && incoming().rightsConfirmed == true
+            && incoming().privacyConfirmed == true
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'contributorName', 'fullName', 'recordType', 'eventDate', 'location',
+              'sourceTitle', 'sourceUrl', 'originalLocation', 'licensingInfo',
+              'transcript', 'rightsConfirmed', 'privacyConfirmed', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(contributionId) && isVerifiedUser() && (
+        isArchiveAdmin()
+        || (existing().ownerId == request.auth.uid && existing().status != 'approved')
+      );
+    }
+
+    // 7. Historical Archive Collections
+    match /archiveCollections/{collectionId} {
+      allow get: if isValidId(collectionId) && (
+        (existing().isPublic == true && existing().approvalStatus == 'approved')
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isArchiveAdmin()))
+      );
+      allow list: if (resource.data.isPublic == true && resource.data.approvalStatus == 'approved')
+        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isArchiveAdmin()));
+
+      allow create: if isValidId(collectionId)
+        && isArchiveAdmin()
+        && isValidArchiveCollection(incoming(), collectionId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(collectionId)
+        && isArchiveAdmin()
+        && isValidArchiveCollection(incoming(), collectionId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'sourceName', 'sourceUrl',
+          'repositoryName', 'country', 'worldRegion', 'historicalPeriod',
+          'licenseNote', 'isPublic', 'approvalStatus', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(collectionId) && isArchiveAdmin();
+    }
+
+    // 8. Historical Photographs & Documents Archive (Rights & Living-Privacy Enforced)
+    match /archiveMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && (
+        (existing().isPublic == true && existing().isPrivate == false && existing().isLiving == false && existing().rightsConfirmed == true)
+        || (isSignedIn() && (existing().ownerId == request.auth.uid || isArchiveAdmin()))
+      );
+      allow list: if (resource.data.isPublic == true && resource.data.isPrivate == false && resource.data.isLiving == false && resource.data.rightsConfirmed == true)
+        || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isArchiveAdmin()));
+
+      allow create: if isValidId(mediaId)
+        && isArchiveAdmin()
+        && isValidArchiveMedia(incoming(), mediaId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().rightsConfirmed == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(mediaId)
+        && isArchiveAdmin()
+        && isValidArchiveMedia(incoming(), mediaId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'documentCategory', 'eventDate', 'eventLocation', 'country',
+          'collectionId', 'sourceTitle', 'sourceUrl', 'referenceCode', 'licenseType',
+          'rightsStatement', 'caption', 'creator', 'taggedPeople', 'taggedPlaces',
+          'rightsConfirmed', 'allowDownload', 'isLiving', 'isPrivate', 'isPublic', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(mediaId) && isArchiveAdmin();
+    }
+
+    // 9. Shared Family Research Groups
+    match /familyGroups/{groupId} {
+      allow get: if isValidId(groupId) && isSignedIn() && (
+        existing().ownerUid == request.auth.uid
+        || request.auth.uid in existing().memberUids
+      );
+      allow list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid
+        || request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidFamilyGroup(incoming(), groupId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidFamilyGroup(incoming(), groupId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'groupName', 'description', 'inviteCode', 'maxSeats',
+              'memberUids', 'invitedEmails', 'updatedAt'
+            ])
+          )
+          ||
+          (
+            !(request.auth.uid in existing().memberUids)
+            && request.auth.uid in incoming().memberUids
+            && incoming().memberUids.hasAll(existing().memberUids)
+            && incoming().memberUids.size() == existing().memberUids.size() + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(groupId) && isVerifiedUser() && existing().ownerUid == request.auth.uid;
     }
   }
 }

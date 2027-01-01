@@ -29,8 +29,8 @@ import {
   apiFetchJson,
   DOCUMENT_CATEGORIES,
   documentCategoryLabel,
-  getAuthHeaders,
   LICENSE_TYPE_OPTIONS,
+  uploadFirestoreMediaFormData,
   type ArchiveRepository,
   type DocumentAccessInfo,
   type DocumentCategory,
@@ -301,16 +301,7 @@ export const HistoricalDocumentsArchive: React.FC<HistoricalDocumentsArchiveProp
       form.append('isLiving', String(upIsLiving));
       form.append('isPrivate', String(upIsPrivate));
 
-      const headers = await getAuthHeaders(false);
-      const res = await fetch('/api/historical-db/media/upload', {
-        method: 'POST',
-        headers,
-        body: form,
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; originalFilename?: string };
-      if (!res.ok) {
-        throw new Error(data.error || `Upload failed (HTTP ${res.status}).`);
-      }
+      const data = await uploadFirestoreMediaFormData(form);
 
       onBannerNotice(
         `Uploaded "${upTitle.trim()}" (${data.originalFilename || uploadFile.name}) to secure cloud storage and indexed metadata.`
@@ -934,7 +925,7 @@ export const HistoricalDocumentsArchive: React.FC<HistoricalDocumentsArchiveProp
 
         {!configured || !schemaReady ? (
           <div className="border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 text-center text-xs text-zinc-500">
-            Configure Supabase secrets and run migrations <code className="font-mono">001</code>–<code className="font-mono">005_historical_documents_archive.sql</code> to store and browse cloud archival materials.
+            The historical documents archive is not ready in this environment yet. Approved archival uploads will appear here once connected.
           </div>
         ) : loading ? (
           <div className="py-12 flex items-center justify-center gap-2 text-xs text-zinc-500">

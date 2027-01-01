@@ -44,7 +44,7 @@ import { DatabaseExpansionPanel } from './DatabaseExpansionPanel';
 import { isSafeHttpUrl } from '../lib/deepSearch';
 import {
   apiFetchJson,
-  getAuthHeaders,
+  fetchArchiveExportBlob,
   moduleLabel,
   type AdminOverviewData,
   type HistoricalModuleType,
@@ -615,13 +615,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
       const params = new URLSearchParams({ format });
       if (recModule) params.set('moduleType', recModule);
       if (recCountry.trim()) params.set('country', recCountry.trim());
-      const headers = await getAuthHeaders();
-      const resp = await fetch(`/api/historical-db/admin/export?${params.toString()}`, { headers });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        throw new Error(body.error || 'Export failed.');
-      }
-      const blob = await resp.blob();
+      const blob = await fetchArchiveExportBlob(`/api/historical-db/admin/export?${params.toString()}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -710,13 +704,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
     setDownloadingBackup(true);
     onBannerError(null);
     try {
-      const headers = await getAuthHeaders();
-      const resp = await fetch('/api/historical-db/admin/backup', { headers });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        throw new Error(body.error || 'Backup export failed.');
-      }
-      const blob = await resp.blob();
+      const blob = await fetchArchiveExportBlob('/api/historical-db/admin/backup');
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -904,10 +892,10 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                 <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1">
                   <p className="font-semibold flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    Missing Supabase tables detected ({m.missingTables.length})
+                    Missing archive tables detected ({m.missingTables.length})
                   </p>
                   <p className="leading-relaxed">
-                    Apply pending SQL migrations in the Supabase SQL Editor to activate these tables:{' '}
+                    Database setup is pending for these tables:{' '}
                     <span className="font-mono">{m.missingTables.join(', ')}</span>.
                   </p>
                 </div>
@@ -956,7 +944,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                     {m.pendingContributions.toLocaleString()}
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-500">
-                    {m.contributionsSchemaMissing ? 'Apply migration 007' : `${m.totalContributions} total`}
+                    {m.contributionsSchemaMissing ? 'Setup pending' : `${m.totalContributions} total`}
                   </p>
                 </button>
                 <button
@@ -1175,7 +1163,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
             </>
           ) : (
             <div className="p-6 rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200">
-              Dashboard data could not be loaded. Confirm PostgreSQL credentials and administrator authorization.
+              Dashboard data could not be loaded. Confirm database connectivity and administrator authorization.
             </div>
           )}
         </div>
@@ -2028,7 +2016,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
               <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
                 <p className="font-medium flex items-center gap-1.5">
                   <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  Missing Supabase table(s) in schema cache:
+                  Missing archive table(s):
                 </p>
                 <p className="font-mono text-[11px] break-words">
                   {m?.missingTables?.join(', ')}
@@ -2140,7 +2128,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
 
             {m?.missingTables?.includes('backup_snapshots_log') ? (
               <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200">
-                The <code className="font-mono">backup_snapshots_log</code> table is not yet installed in Supabase. Run migration <code className="font-mono">010_long_term_database_expansion.sql</code> in the Supabase SQL Editor to enable persistent backup and restore history logging.
+                The backup history log is not initialized yet. Once database setup completes, backup and restore activity will appear here.
               </div>
             ) : (dashboard?.backupHistory || []).length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 text-center">

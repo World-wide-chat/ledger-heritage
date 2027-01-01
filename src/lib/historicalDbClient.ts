@@ -1,4 +1,13 @@
 import { auth } from './firebase';
+import {
+  fetchArchiveExportBlob,
+  handleFirestoreApiRequest,
+  invalidateArchiveCache,
+  shouldHandleViaFirestore,
+  uploadFirestoreMediaFormData,
+} from './firestoreArchiveRouter';
+
+export { fetchArchiveExportBlob, invalidateArchiveCache, uploadFirestoreMediaFormData };
 
 export type HistoricalModuleType =
   | 'ancestor'
@@ -516,6 +525,9 @@ export async function getAuthHeaders(includeJson = true): Promise<Record<string,
 }
 
 export async function apiFetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  if (shouldHandleViaFirestore(url)) {
+    return handleFirestoreApiRequest<T>(url, init);
+  }
   const headers = {
     ...(await getAuthHeaders(Boolean(init.body))),
     ...(init.headers as Record<string, string> | undefined),
@@ -562,17 +574,83 @@ export type CalendarSystemId =
   | 'japanese_era'
   | 'lunar_other';
 
-export const WORLD_REGIONS_META: Array<{ id: WorldRegionId; label: string; shortLabel: string }> = [
-  { id: 'us_territories', label: 'United States and territories', shortLabel: 'United States' },
-  { id: 'canada', label: 'Canada', shortLabel: 'Canada' },
-  { id: 'uk_ireland', label: 'United Kingdom and Ireland', shortLabel: 'UK & Ireland' },
-  { id: 'europe', label: 'Europe', shortLabel: 'Europe' },
-  { id: 'africa', label: 'Africa', shortLabel: 'Africa' },
-  { id: 'caribbean', label: 'Caribbean', shortLabel: 'Caribbean' },
-  { id: 'central_south_america', label: 'Central and South America', shortLabel: 'Central & South America' },
-  { id: 'asia', label: 'Asia', shortLabel: 'Asia' },
-  { id: 'middle_east', label: 'Middle East', shortLabel: 'Middle East' },
-  { id: 'australia_new_zealand', label: 'Australia and New Zealand', shortLabel: 'Australia & NZ' },
+export const WORLD_REGIONS_META: Array<{
+  id: WorldRegionId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  countries: string[];
+}> = [
+  {
+    id: 'us_territories',
+    label: 'United States and territories',
+    shortLabel: 'United States',
+    description: 'Federal states, District of Columbia, colonial charters, Puerto Rico, U.S. Virgin Islands, Guam, American Samoa, and territorial archives.',
+    countries: ['United States', 'Puerto Rico', 'U.S. Virgin Islands', 'Guam', 'American Samoa'],
+  },
+  {
+    id: 'canada',
+    label: 'Canada',
+    shortLabel: 'Canada',
+    description: 'Canadian provinces and territories, pre-Confederation colonies, Acadian parishes, and Dominion registers.',
+    countries: ['Canada'],
+  },
+  {
+    id: 'uk_ireland',
+    label: 'United Kingdom and Ireland',
+    shortLabel: 'UK & Ireland',
+    description: 'England, Scotland, Wales, Northern Ireland, Republic of Ireland, Channel Islands, and the Isle of Man.',
+    countries: ['United Kingdom', 'England', 'Scotland', 'Wales', 'Northern Ireland', 'Ireland'],
+  },
+  {
+    id: 'europe',
+    label: 'Europe',
+    shortLabel: 'Europe',
+    description: 'Continental European civil registries, church metrical books, and historical national archives.',
+    countries: ['Germany', 'France', 'Italy', 'Spain', 'Poland', 'Netherlands', 'Sweden', 'Norway', 'Denmark', 'Switzerland', 'Austria', 'Czech Republic', 'Hungary', 'Ukraine'],
+  },
+  {
+    id: 'africa',
+    label: 'Africa',
+    shortLabel: 'Africa',
+    description: 'African national archives, civil registers, probate estates, and historical regional collections.',
+    countries: ['South Africa', 'Nigeria', 'Ghana', 'Kenya', 'Egypt', 'Ethiopia', 'Morocco'],
+  },
+  {
+    id: 'caribbean',
+    label: 'Caribbean',
+    shortLabel: 'Caribbean',
+    description: 'Island civil registrations, parish baptisms, shipping manifests, and regional digital archives.',
+    countries: ['Jamaica', 'Barbados', 'Bahamas', 'Trinidad and Tobago', 'Cuba', 'Dominican Republic', 'Haiti'],
+  },
+  {
+    id: 'central_south_america',
+    label: 'Central and South America',
+    shortLabel: 'Central & South America',
+    description: 'Latin American national archives, diocesan sacramental books, notary deeds, and immigration ports.',
+    countries: ['Mexico', 'Brazil', 'Argentina', 'Chile', 'Colombia', 'Peru'],
+  },
+  {
+    id: 'asia',
+    label: 'Asia',
+    shortLabel: 'Asia',
+    description: 'South, East, and Southeast Asian civil, immigration, military, and historical family archives.',
+    countries: ['India', 'Pakistan', 'China', 'Japan', 'South Korea', 'Philippines', 'Vietnam'],
+  },
+  {
+    id: 'middle_east',
+    label: 'Middle East',
+    shortLabel: 'Middle East',
+    description: 'Regional population registers, archival correspondence, and multi-calendar historical holdings.',
+    countries: ['Israel', 'Palestine', 'Turkey', 'Lebanon', 'Syria', 'Iraq', 'Iran', 'Jordan'],
+  },
+  {
+    id: 'australia_new_zealand',
+    label: 'Australia and New Zealand',
+    shortLabel: 'Australia & NZ',
+    description: 'Australian colonial and federal archives, passenger arrivals, naturalization files, and New Zealand probates.',
+    countries: ['Australia', 'New Zealand'],
+  },
 ];
 
 export const INSTITUTION_TYPE_OPTIONS: Array<{ id: InstitutionType; label: string }> = [

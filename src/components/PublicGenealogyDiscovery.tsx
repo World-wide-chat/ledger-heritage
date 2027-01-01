@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { isSafeHttpUrl } from '../lib/deepSearch';
+import { apiFetchJson } from '../lib/historicalDbClient';
 import { applyPageSeo } from '../lib/seo';
 
 export interface PublicDiscoveryRoute {
@@ -305,9 +306,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
     (async () => {
       setLoadingOverview(true);
       try {
-        const res = await fetch('/api/public/archive/overview');
-        if (!res.ok) throw new Error('Unable to load public archive overview.');
-        const data = (await res.json()) as OverviewPayload;
+        const data = await apiFetchJson<OverviewPayload>('/api/public/archive/overview');
         if (!cancelled) setOverview(data);
       } catch {
         if (!cancelled) setOverview(null);
@@ -375,15 +374,13 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
         params.set('page', String(nextPage));
         params.set('pageSize', '20');
 
-        const res = await fetch(`/api/public/archive/search?${params.toString()}`);
-        if (!res.ok) throw new Error('Search unavailable.');
-        const data = (await res.json()) as {
+        const data = await apiFetchJson<{
           results: PublicRecord[];
           total: number;
           page: number;
           totalPages: number;
           recordsTableMissing?: boolean;
-        };
+        }>(`/api/public/archive/search?${params.toString()}`);
         setSearchResults(data.results || []);
         setSearchTotal(data.total || 0);
         setSearchPage(data.page || nextPage);
@@ -420,11 +417,13 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
     setDetailLoading(true);
     setDetailError(null);
     try {
-      const r = await fetch(
-        `/api/public/archive/collections/${encodeURIComponent(collectionId)}?page=${pageNum}&pageSize=20`
-      );
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.error || 'Collection not found.');
+      const body = await apiFetchJson<{
+        collection: PublicCollectionSummary;
+        totalPublicRecords: number;
+        page: number;
+        totalPages: number;
+        records: PublicRecord[];
+      }>(`/api/public/archive/collections/${encodeURIComponent(collectionId)}?page=${pageNum}&pageSize=20`);
       setCollectionDetail(body);
       setCollectionPage(body.page || pageNum);
     } catch (err) {
@@ -443,29 +442,25 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
 
     if (route.view === 'collections') {
       setDetailLoading(true);
-      fetch('/api/public/archive/collections')
-        .then((r) => r.json())
+      apiFetchJson<{ collections: PublicCollectionSummary[] }>('/api/public/archive/collections')
         .then((data) => { if (!cancelled) setCollectionsList(data.collections || []); })
         .catch(() => { if (!cancelled) setCollectionsList([]); })
         .finally(() => { if (!cancelled) setDetailLoading(false); });
     } else if (route.view === 'archives') {
       setDetailLoading(true);
-      fetch('/api/public/archive/repositories')
-        .then((r) => r.json())
+      apiFetchJson<{ repositories: PublicRepository[] }>('/api/public/archive/repositories')
         .then((data) => { if (!cancelled) setRepositoriesList(data.repositories || []); })
         .catch(() => { if (!cancelled) setRepositoriesList([]); })
         .finally(() => { if (!cancelled) setDetailLoading(false); });
     } else if (route.view === 'resources') {
       setDetailLoading(true);
-      fetch('/api/public/archive/resources')
-        .then((r) => r.json())
+      apiFetchJson<{ resources: PublicResource[] }>('/api/public/archive/resources')
         .then((data) => { if (!cancelled) setResourcesList(data.resources || []); })
         .catch(() => { if (!cancelled) setResourcesList([]); })
         .finally(() => { if (!cancelled) setDetailLoading(false); });
     } else if (route.view === 'locations') {
       setDetailLoading(true);
-      fetch('/api/public/archive/locations')
-        .then((r) => r.json())
+      apiFetchJson<{ locations: PublicLocationSummary[] }>('/api/public/archive/locations')
         .then((data) => { if (!cancelled) setLocationsList(data.locations || []); })
         .catch(() => { if (!cancelled) setLocationsList([]); })
         .finally(() => { if (!cancelled) setDetailLoading(false); });
@@ -474,12 +469,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
       void loadCollectionDetail(route.id, 1);
     } else if (route.view === 'record_detail' && route.id) {
       setDetailLoading(true);
-      fetch(`/api/public/archive/records/${encodeURIComponent(route.id)}`)
-        .then(async (r) => {
-          const body = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(body.error || 'Record is unavailable or restricted from public viewing.');
-          return body;
-        })
+      apiFetchJson<{ record: PublicRecord }>(`/api/public/archive/records/${encodeURIComponent(route.id)}`)
         .then((data) => { if (!cancelled) setRecordDetail(data.record || null); })
         .catch((err) => { if (!cancelled) setDetailError(err instanceof Error ? err.message : 'Unable to load record.'); })
         .finally(() => { if (!cancelled) setDetailLoading(false); });
@@ -496,12 +486,12 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
   }, [route.view, route.id]);
 
   const activeCategory = useMemo(
-    () => (route.view === 'category_detail' ? overview?.categories.find((c) => c.id === route.id) || null : null),
+    () => (route.view === 'category_detail' ? (overview?.categories || []).find((c) => c.id === route.id) || null : null),
     [overview?.categories, route.id, route.view]
   );
 
   const activeRegion = useMemo(
-    () => (route.view === 'region_detail' ? overview?.regions.find((r) => r.id === route.id) || null : null),
+    () => (route.view === 'region_detail' ? (overview?.regions || []).find((r) => r.id === route.id) || null : null),
     [overview?.regions, route.id, route.view]
   );
 
@@ -674,7 +664,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] uppercase tracking-wider text-emerald-800 dark:text-emerald-400">
-            {rec.moduleType.replace(/_/g, ' ')}
+            {(rec.moduleType || 'ancestor').replace(/_/g, ' ')}
           </p>
           <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
             <button
@@ -1022,10 +1012,10 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             {/* Real Metrics Strip */}
             {overview && (
               <div className="flex flex-wrap gap-6 text-xs text-zinc-600 dark:text-zinc-400 pt-1">
-                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{overview.totalPublicRecords.toLocaleString()}</strong> public records</span>
-                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{overview.totalApprovedCollections.toLocaleString()}</strong> approved collections</span>
-                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{overview.totalPublicRepositories.toLocaleString()}</strong> participating archives</span>
-                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{overview.totalResources ?? 8}</strong> public resources</span>
+                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{(overview.totalPublicRecords ?? 0).toLocaleString()}</strong> public records</span>
+                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{(overview.totalApprovedCollections ?? 0).toLocaleString()}</strong> approved collections</span>
+                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{(overview.totalPublicRepositories ?? 0).toLocaleString()}</strong> participating archives</span>
+                <span><strong className="font-mono text-zinc-900 dark:text-zinc-100 tabular-nums">{(overview.totalResources ?? 8).toLocaleString()}</strong> public resources</span>
               </div>
             )}
 
@@ -1107,7 +1097,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                   {overview?.connected === false
                     ? 'The public historical records database is not connected yet.'
                     : searchMissingTable || overview?.recordsTableMissing
-                      ? 'The historical_records table has not been installed in Supabase yet. Run migration 001_historical_records_schema.sql in the Supabase SQL Editor, then approve public records to make them searchable here.'
+                      ? 'The public historical records index is not available yet. Approved records will appear here once published.'
                       : 'No approved public records matched your search criteria.'}
                 </p>
               ) : (
@@ -1147,7 +1137,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                 {(overview?.featuredRepositories || []).slice(0, 4).map((repo) => (
                   <article key={repo.id} className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-1.5">
                     <p className="text-[11px] uppercase tracking-wider text-zinc-500">
-                      {repo.country || repo.repositoryType.replace(/_/g, ' ')}
+                      {repo.country || (repo.repositoryType || 'archive').replace(/_/g, ' ')}
                     </p>
                     <h3 className="text-sm font-serif font-medium text-zinc-900 dark:text-zinc-100">
                       {repo.name}
@@ -1187,7 +1177,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             ) : (overview?.featuredCollections || []).length === 0 ? (
               <div className="p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] text-xs text-zinc-600 dark:text-zinc-400">
                 {overview?.connected === false
-                  ? 'No live collections are published yet because the PostgreSQL historical archive database is not connected in this environment.'
+                  ? 'No live collections are published yet while the historical archive is being connected.'
                   : 'No collections have been approved for public discovery yet.'}
               </div>
             ) : (
@@ -1198,7 +1188,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                     className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-1.5">
-                      <p className="text-[11px] uppercase tracking-wider text-zinc-500">{col.category.replace(/_/g, ' ')}</p>
+                      <p className="text-[11px] uppercase tracking-wider text-zinc-500">{(col.category || 'archive').replace(/_/g, ' ')}</p>
                       <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">{col.title}</h3>
                       {col.description && (
                         <p className="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-3">{col.description}</p>
@@ -1247,7 +1237,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                   <p className="text-[11px] text-zinc-500 line-clamp-2">{cat.description}</p>
                   {overview?.connected && !overview?.recordsTableMissing && (
                     <p className="text-[11px] font-mono tabular-nums text-emerald-800 dark:text-emerald-400 pt-1">
-                      {cat.count.toLocaleString()} public
+                      {(cat.count ?? 0).toLocaleString()} public
                     </p>
                   )}
                 </button>
@@ -1279,7 +1269,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                   className="text-left p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] hover:border-emerald-800 dark:hover:border-emerald-500 transition-colors cursor-pointer space-y-1"
                 >
                   <p className="text-sm font-serif font-medium text-zinc-900 dark:text-zinc-100">{region.label}</p>
-                  <p className="text-[11px] text-zinc-500 line-clamp-2">{region.countries.slice(0, 4).join(', ')}</p>
+                  <p className="text-[11px] text-zinc-500 line-clamp-2">{(region.countries || []).slice(0, 4).join(', ')}</p>
                 </button>
               ))}
             </div>
@@ -1306,7 +1296,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {collectionsList.map((col) => (
                 <article key={col.id} className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-2">
-                  <p className="text-[11px] uppercase tracking-wider text-zinc-500">{col.category.replace(/_/g, ' ')}</p>
+                  <p className="text-[11px] uppercase tracking-wider text-zinc-500">{(col.category || 'archive').replace(/_/g, ' ')}</p>
                   <h2 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">{col.title}</h2>
                   {col.description && <p className="text-xs text-zinc-600 dark:text-zinc-400">{col.description}</p>}
                   <p className="text-[11px] text-zinc-500">
@@ -1340,7 +1330,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <>
               <header className="space-y-3 border-b border-zinc-200 dark:border-zinc-800 pb-5">
                 <p className="text-xs uppercase tracking-wider text-emerald-800 dark:text-emerald-400 font-semibold">
-                  {collectionDetail.collection.category.replace(/_/g, ' ')}
+                  {(collectionDetail.collection?.category || 'archive').replace(/_/g, ' ')}
                 </p>
                 <h1 className="text-3xl font-serif font-medium text-zinc-900 dark:text-zinc-100">
                   {collectionDetail.collection.title}
@@ -1369,7 +1359,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                   <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18202c]">
                     <dt className="text-[10px] uppercase tracking-wider text-zinc-500">Public Records</dt>
                     <dd className="font-mono font-medium text-zinc-900 dark:text-zinc-100 mt-0.5 tabular-nums">
-                      {collectionDetail.totalPublicRecords.toLocaleString()}
+                      {(collectionDetail.totalPublicRecords ?? 0).toLocaleString()}
                     </dd>
                   </div>
                   <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18202c]">
@@ -1461,7 +1451,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                 <article key={repo.id} className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] flex flex-col justify-between gap-3">
                   <div className="space-y-1.5">
                     <p className="text-[11px] uppercase tracking-wider text-zinc-500">
-                      {repo.repositoryType.replace(/_/g, ' ')}
+                      {(repo.repositoryType || 'archive').replace(/_/g, ' ')}
                       {repo.country ? ` · ${repo.country}` : ''}
                     </p>
                     <h2 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">{repo.name}</h2>
@@ -1634,7 +1624,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
-                  {region.countries.map((c) => (
+                  {(region.countries || []).map((c) => (
                     <span key={c} className="inline-flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-zinc-400" aria-hidden="true" />
                       {c}
@@ -1657,9 +1647,9 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
               {activeRegion?.description || 'Public historical records and repositories in this region.'}
             </p>
-            {activeRegion && (
+            {activeRegion && (activeRegion.countries || []).length > 0 && (
               <p className="text-xs text-zinc-500 pt-1">
-                Key countries: {activeRegion.countries.join(', ')}
+                Key countries: {(activeRegion.countries || []).join(', ')}
               </p>
             )}
           </header>
@@ -1668,9 +1658,9 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
           ) : searchResults.length === 0 ? (
             <p className="text-xs text-zinc-500 p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
               {overview?.connected === false
-                ? 'Regional public records will populate automatically once the PostgreSQL historical database is connected.'
+                ? 'Regional public records will populate automatically once the historical archive is connected.'
                 : searchMissingTable || overview?.recordsTableMissing
-                  ? 'The historical_records table has not been installed in Supabase yet.'
+                  ? 'Regional public records are not published yet.'
                   : 'No approved public records are currently indexed for this region.'}
             </p>
           ) : (
@@ -1707,7 +1697,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="text-lg font-serif font-medium text-zinc-900 dark:text-zinc-100">{cat.label}</h2>
                   {overview?.connected && !overview?.recordsTableMissing && (
-                    <span className="font-mono text-xs text-zinc-500 tabular-nums">{cat.count.toLocaleString()}</span>
+                    <span className="font-mono text-xs text-zinc-500 tabular-nums">{(cat.count ?? 0).toLocaleString()}</span>
                   )}
                 </div>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400">{cat.description}</p>
@@ -1740,9 +1730,9 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
           ) : searchResults.length === 0 ? (
             <p className="text-xs text-zinc-500 p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
               {overview?.connected === false
-                ? 'Category listings will populate automatically once the PostgreSQL historical database is connected.'
+                ? 'Category listings will populate automatically once the historical archive is connected.'
                 : searchMissingTable || overview?.recordsTableMissing
-                  ? 'The historical_records table has not been installed in Supabase yet.'
+                  ? 'Category records are not published yet.'
                   : 'No approved public records are indexed in this category yet.'}
             </p>
           ) : (
@@ -1775,7 +1765,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <article className="p-6 sm:p-8 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-6">
               <header className="space-y-2 border-b border-zinc-200 dark:border-zinc-800 pb-4">
                 <p className="text-xs uppercase tracking-wider font-semibold text-emerald-800 dark:text-emerald-400">
-                  {recordDetail.moduleType.replace(/_/g, ' ')} · Public Historical Record
+                  {(recordDetail.moduleType || 'ancestor').replace(/_/g, ' ')} · Public Historical Record
                 </p>
                 <h1 className="text-3xl font-serif font-medium text-zinc-900 dark:text-zinc-50">
                   {recordDetail.fullName}

@@ -437,7 +437,7 @@ export const InternationalGenealogyHub: React.FC<InternationalGenealogyHubProps>
             <div className="lg:col-span-2 space-y-2">
               <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5" />
-                Countries & Territories (Actual PostgreSQL Coverage)
+                Countries & Territories (Live Archive Coverage)
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-56 overflow-y-auto pr-1">
                 {activeRegion.countries.map((c) => (

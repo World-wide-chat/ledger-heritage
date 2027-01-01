@@ -207,10 +207,10 @@ export const BusinessAdminPanel: React.FC = () => {
         <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1">
           <p className="font-semibold flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            PostgreSQL Membership Migration Needed for Persistent Multi-User Analytics
+            Membership Storage Setup Pending
           </p>
           <p>
-            Run <code className="font-mono">supabase/migrations/009_membership_billing_system.sql</code> in Supabase SQL Editor and configure <code className="font-mono">SUPABASE_URL</code> + <code className="font-mono">SUPABASE_SERVICE_ROLE_KEY</code> to persist all registered members, family groups, and PayPal receipts permanently.
+            Persistent multi-user analytics, family groups, and payment receipts will appear here once archive database setup is completed.
           </p>
         </div>
       )}

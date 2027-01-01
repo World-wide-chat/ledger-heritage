@@ -704,9 +704,9 @@ export const DatabaseExpansionPanel: React.FC<Props> = ({
         <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <p className="font-semibold">Migration 010 Not Yet Applied in PostgreSQL / Supabase</p>
+            <p className="font-semibold">Archive Expansion Setup Pending</p>
             <p>
-              Run <code className="px-1 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50">supabase/migrations/010_long_term_database_expansion.sql</code> in your Supabase SQL Editor to activate collection prioritization columns, acquisition workflow tables, source licensing registry, checkpoint recovery logs, maintenance logs, and performance/backup tracking.
+              Collection prioritization, acquisition workflows, licensing registry, checkpoint recovery logs, maintenance logs, and performance/backup tracking will activate once database setup completes.
             </p>
           </div>
         </div>
@@ -1319,7 +1319,7 @@ export const DatabaseExpansionPanel: React.FC<Props> = ({
                 {(overview?.licenses || []).length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-zinc-500">
-                      No license registry entries found yet. Apply migration 010 to seed all archive sources automatically.
+                      No license registry entries found yet. Archive source licenses will appear here once configured.
                     </td>
                   </tr>
                 )}

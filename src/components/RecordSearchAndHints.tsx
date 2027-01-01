@@ -47,6 +47,7 @@ import {
 } from '../types';
 import { OwnArchiveDatabase } from './OwnArchiveDatabase';
 import { HistoricalRecordsDatabase } from './HistoricalRecordsDatabase';
+import { CommunityContributionCenter } from './CommunityContributionCenter';
 
 interface RecordSearchAndHintsProps {
   treeId: string;
@@ -127,7 +128,7 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
   const [mergeTargetByKey, setMergeTargetByKey] = useState<Record<string, string>>({});
   const [logSaved, setLogSaved] = useState(false);
   const [lastQueryLabel, setLastQueryLabel] = useState(saved?.lastQueryLabel || '');
-  const [archiveTab, setArchiveTab] = useState<'web' | 'database' | 'supabase'>('web');
+  const [archiveTab, setArchiveTab] = useState<'web' | 'database' | 'my_archive' | 'contributions'>('web');
 
   const lastAutoQueryRef = useRef<string>('');
 
@@ -436,23 +437,45 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
           }`}
         >
           <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          My Records Database
+          Historical Records Database
         </button>
         <button
           type="button"
-          onClick={() => setArchiveTab('supabase')}
+          onClick={() => setArchiveTab('my_archive')}
           className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-            archiveTab === 'supabase'
+            archiveTab === 'my_archive'
               ? 'bg-emerald-900 text-white dark:bg-emerald-600'
               : 'border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
           }`}
         >
           <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          Historical Database (SQL)
+          Personal Archive
+        </button>
+        <button
+          type="button"
+          onClick={() => setArchiveTab('contributions')}
+          className={`inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            archiveTab === 'contributions'
+              ? 'bg-emerald-900 text-white dark:bg-emerald-600'
+              : 'border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+          }`}
+        >
+          <ScrollText className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          Community Contributions
         </button>
       </div>
 
-      {archiveTab === 'supabase' ? (
+      {archiveTab === 'contributions' ? (
+        <CommunityContributionCenter treeId={treeId} userId={userId} userName={userName} canEdit={canEdit} />
+      ) : archiveTab === 'my_archive' ? (
+        <OwnArchiveDatabase
+          treeId={treeId}
+          userId={userId}
+          people={people}
+          canEdit={canEdit}
+          onImportedPerson={onImportedPerson}
+        />
+      ) : archiveTab === 'database' ? (
         <HistoricalRecordsDatabase
           treeId={treeId}
           userId={userId}
@@ -467,14 +490,6 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
           milestones={milestones}
           estates={estates}
           residences={residences}
-          canEdit={canEdit}
-          onImportedPerson={onImportedPerson}
-        />
-      ) : archiveTab === 'database' ? (
-        <OwnArchiveDatabase
-          treeId={treeId}
-          userId={userId}
-          people={people}
           canEdit={canEdit}
           onImportedPerson={onImportedPerson}
         />

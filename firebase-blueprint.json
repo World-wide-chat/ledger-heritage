@@ -716,10 +716,130 @@
         "transcript": { "type": "string", "maxLength": 6000 },
         "linkedNames": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
         "tags": { "type": "array", "maxItems": 15, "items": { "type": "string" } },
+        "collectionId": { "type": "string", "maxLength": 128 },
+        "country": { "type": "string", "maxLength": 80 },
+        "worldRegion": { "type": "string", "maxLength": 60 },
+        "birthYear": { "type": "number", "minimum": 1000, "maximum": 2100 },
+        "deathYear": { "type": "number", "minimum": 1000, "maximum": 2100 },
+        "isLiving": { "type": "boolean" },
+        "licenseNote": { "type": "string", "maxLength": 200 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "ownerId", "isPublic", "fullName", "recordType", "linkedNames", "tags", "createdAt", "updatedAt"]
+    },
+    "ArchiveContribution": {
+      "title": "ArchiveContribution",
+      "description": "Community-submitted historical genealogy record awaiting administrator verification before public listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contributorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "recordType": { "type": "string", "enum": ["census", "birth", "marriage", "death", "military", "newspaper", "immigration", "directory", "probate", "other"] },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "location": { "type": "string", "maxLength": 160 },
+        "sourceTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "originalLocation": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "licensingInfo": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "transcript": { "type": "string", "maxLength": 6000 },
+        "rightsConfirmed": { "type": "boolean" },
+        "privacyConfirmed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "needs_correction"] },
+        "adminNotes": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "contributorName", "fullName", "recordType",
+        "sourceTitle", "originalLocation", "licensingInfo",
+        "rightsConfirmed", "privacyConfirmed", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "ArchiveCollection": {
+      "title": "ArchiveCollection",
+      "description": "Organized historical archive collection with approval and licensing metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "sourceName": { "type": "string", "maxLength": 160 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "repositoryName": { "type": "string", "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 80 },
+        "worldRegion": { "type": "string", "maxLength": 60 },
+        "historicalPeriod": { "type": "string", "maxLength": 80 },
+        "licenseNote": { "type": "string", "maxLength": 200 },
+        "isPublic": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["pending_review", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "category", "isPublic", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "ArchiveMedia": {
+      "title": "ArchiveMedia",
+      "description": "Historical photograph or document record with strict rights and living-individual gating.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "documentCategory": { "type": "string", "maxLength": 60 },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "eventLocation": { "type": "string", "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 80 },
+        "collectionId": { "type": "string", "maxLength": 128 },
+        "sourceTitle": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "referenceCode": { "type": "string", "maxLength": 120 },
+        "licenseType": { "type": "string", "maxLength": 60 },
+        "rightsStatement": { "type": "string", "maxLength": 300 },
+        "caption": { "type": "string", "maxLength": 1000 },
+        "creator": { "type": "string", "maxLength": 120 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "originalFilename": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileSizeBytes": { "type": "number", "minimum": 0, "maximum": 20971520 },
+        "fileData": { "type": "string", "maxLength": 360000 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "taggedPeople": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "taggedPlaces": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "rightsConfirmed": { "type": "boolean" },
+        "allowDownload": { "type": "boolean" },
+        "isLiving": { "type": "boolean" },
+        "isPrivate": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "ownerId", "title", "documentCategory", "mimeType",
+        "originalFilename", "rightsConfirmed", "allowDownload",
+        "isLiving", "isPrivate", "isPublic", "createdAt", "updatedAt"
+      ]
+    },
+    "FamilyGroup": {
+      "title": "FamilyGroup",
+      "description": "Shared family research group workspace owned by a verified member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "maxSeats": { "type": "number", "minimum": 1, "maximum": 100 },
+        "memberUids": { "type": "array", "maxItems": 50, "items": { "type": "string" } },
+        "invitedEmails": { "type": "array", "maxItems": 50, "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "groupName", "inviteCode", "maxSeats", "memberUids", "invitedEmails", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -870,6 +990,22 @@
     "/archiveRecords/{recordId}": {
       "schema": { "$ref": "#/entities/ArchiveRecord" },
       "description": "Searchable historical records archive supporting private drafts and publicly shared records."
+    },
+    "/archiveContributions/{contributionId}": {
+      "schema": { "$ref": "#/entities/ArchiveContribution" },
+      "description": "Community historical record submissions pending review or approved for public search."
+    },
+    "/archiveCollections/{collectionId}": {
+      "schema": { "$ref": "#/entities/ArchiveCollection" },
+      "description": "Organized historical archive collections."
+    },
+    "/archiveMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/ArchiveMedia" },
+      "description": "Historical photographs and document scans with rights and privacy protection."
+    },
+    "/familyGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/FamilyGroup" },
+      "description": "Shared family research collaboration groups."
     }
   }
 }

@@ -32,7 +32,7 @@ import {
   apiFetchJson,
   COLLECTION_CATEGORIES,
   collectionCategoryLabel,
-  getAuthHeaders,
+  fetchArchiveExportBlob,
   moduleLabel,
   type AdminCitationItem,
   type AdminOverviewData,
@@ -801,14 +801,11 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
   const handleDownloadBackup = async () => {
     onBannerError(null);
     try {
-      const headers = await getAuthHeaders(false);
-      const res = await fetch('/api/historical-db/admin/backup', { headers });
-      if (!res.ok) throw new Error('Unable to generate backup.');
-      const blob = await res.blob();
+      const blob = await fetchArchiveExportBlob('/api/historical-db/admin/backup');
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `heritage-ledger-supabase-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `heritage-ledger-archive-backup-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {

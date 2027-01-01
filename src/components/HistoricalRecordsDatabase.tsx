@@ -601,7 +601,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         treeId,
         personId: targetPersonId,
         title: safeStr(rec.source_title || `${moduleLabel(rec.module_type)}: ${rec.full_name}`, MAX_LENGTHS.citationTitle),
-        repository: safeStr('Heritage Ledger Historical Database (PostgreSQL)', MAX_LENGTHS.repository),
+        repository: safeStr('Heritage Ledger Historical Archive', MAX_LENGTHS.repository),
         recordType: safeStr(moduleLabel(rec.module_type), MAX_LENGTHS.recordType),
         url: rec.source_url && isSafeHttpUrl(rec.source_url) ? normalizeUrl(rec.source_url) : '',
         confidence: 'secondary',
@@ -1024,7 +1024,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               Historical Genealogy Records Database
             </h2>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl">
-              Independent 12-module PostgreSQL archive powered by Supabase—integrated alongside your Firebase Firestore family trees with spelling-variation search, evidence-based matching, and living-person privacy protection.
+              Independent 12-module historical records archive—integrated alongside your family trees with spelling-variation search, evidence-based matching, and living-person privacy protection.
             </p>
           </div>
           <button
@@ -1068,30 +1068,20 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       </div>
 
-      {/* Honest Setup Notice when Supabase credentials or migration are missing */}
+      {/* Honest Notice when historical archive service is unavailable */}
       {(!status?.configured || !status?.schemaReady) && (
-        <div className="border border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-2.5 text-sm text-amber-950 dark:text-amber-100">
+        <div className="border border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-2 text-sm text-amber-950 dark:text-amber-100">
           <div className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             {!status?.configured
-              ? 'Supabase PostgreSQL connection not configured yet'
-              : 'Database migration not yet applied in Supabase'}
+              ? 'Historical records archive is not connected yet'
+              : 'Historical records archive setup is still in progress'}
           </div>
-          {!status?.configured ? (
-            <p className="text-xs leading-relaxed">
-              Add your server-only secrets <code className="font-mono font-semibold">SUPABASE_URL</code>,{' '}
-              <code className="font-mono font-semibold">SUPABASE_SERVICE_ROLE_KEY</code>, and optional{' '}
-              <code className="font-mono font-semibold">HISTORICAL_ADMIN_EMAILS</code> in AI Studio{' '}
-              <strong>Settings &gt; Secrets</strong> (never in browser code). Then run migrations{' '}
-              <code className="font-mono">001</code>–<code className="font-mono">006_international_genealogy.sql</code>{' '}
-              in your Supabase SQL Editor. No fabricated records are displayed until real collections are imported.
-            </p>
-          ) : (
-            <p className="text-xs leading-relaxed">
-              Connected to Supabase, but the historical schema tables were not found yet. Open your Supabase Dashboard → SQL Editor and execute migrations{' '}
-              <code className="font-mono font-semibold">001</code>–<code className="font-mono font-semibold">006_international_genealogy.sql</code>, then click <strong>Refresh</strong> above.
-            </p>
-          )}
+          <p className="text-xs leading-relaxed">
+            {!status?.configured
+              ? 'No published historical archive records are available in this environment yet. Your personal family trees, timelines, and saved citations remain fully available.'
+              : 'The historical archive catalog is initializing and will appear here once setup completes. No placeholder records are shown.'}
+          </p>
         </div>
       )}
 
@@ -1491,7 +1481,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
 
               {searchResults.length === 0 ? (
                 <div className="border border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
-                  No matching historical records were found in the connected PostgreSQL database for those criteria. Try widening the date range, enabling spelling variations, or importing collections via the Import or Admin tab.
+                  No matching historical records were found in the archive for those criteria. Try widening the date range, enabling spelling variations, or importing collections via the Import or Admin tab.
                 </div>
               ) : (
                 <>
@@ -1790,7 +1780,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                   <span>
-                    No connected historical records database is configured yet. Only actual connected records are searched — connect your PostgreSQL credentials to run full-tree discovery.
+                    The historical records archive is not connected yet. Only verified indexed records are searched—connect the archive to run full-tree discovery.
                   </span>
                 </div>
               )}
@@ -2129,7 +2119,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
               Bulk Import Historical Collections (GEDCOM, CSV & JSON)
             </h3>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-              Administrator role required to import into the shared PostgreSQL database. Duplicate hashes are automatically flagged for human review without overwriting or auto-merging.
+              Administrator role required to import into the shared historical records archive. Duplicate hashes are automatically flagged for human review without overwriting or auto-merging.
             </p>
           </div>
 
@@ -2272,7 +2262,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 Administrator Access Required
               </h3>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-md mx-auto">
-                Only authorized administrators listed in <code className="font-mono">HISTORICAL_ADMIN_EMAILS</code> or the database <code className="font-mono">admin_users</code> table can access Historical Collections, Import Records, Manage Sources, Import History, and Duplicate Review.
+                Only authorized Heritage Ledger administrators can access Historical Collections, Import Records, Manage Sources, Import History, and Duplicate Review.
               </p>
               {status?.canBootstrapAdmin && (
                 <button

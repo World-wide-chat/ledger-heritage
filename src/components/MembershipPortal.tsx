@@ -309,7 +309,7 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
   const plansList = meData?.plans || publicPlans?.plans || [];
   const provider = meData?.paymentProvider || publicPlans?.paymentProvider;
   const policy = meData?.policy || publicPlans?.policy;
-  const isAdmin = Boolean(meData?.entitlements.isAdmin);
+  const isAdmin = Boolean(meData?.entitlements?.isAdmin);
 
   return (
     <div
@@ -512,15 +512,15 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
                               Family Trees:{' '}
                               <strong className="text-zinc-900 dark:text-zinc-100">
                                 {treesCount}
-                                {meData?.entitlements.enforcePlanLimits
-                                  ? ` / ${meData.entitlements.maxTrees}`
+                                {meData?.entitlements?.enforcePlanLimits
+                                  ? ` / ${meData.entitlements?.maxTrees ?? 10}`
                                   : ' (Unrestricted)'}
                               </strong>
                             </p>
                             <p>
                               Configured Document Storage Limit:{' '}
                               <strong className="text-zinc-900 dark:text-zinc-100">
-                                {meData ? `${meData.entitlements.storageLimitMb} MB` : '250 MB'}
+                                {meData ? `${meData.entitlements?.storageLimitMb ?? 250} MB` : '250 MB'}
                               </strong>
                             </p>
                           </div>

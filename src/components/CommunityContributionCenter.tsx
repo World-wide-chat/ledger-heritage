@@ -334,14 +334,14 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
       setLeaderboard(leaderRes.leaderboard || []);
       if (contribRes.schemaMissing) {
         setDbWarning(
-          'The Supabase community contributions tables are not installed yet. Run supabase/migrations/012_safe_live_schema_repair.sql in the Supabase SQL Editor (safe and preserves existing data) to enable submissions, reviews, and publishing.'
+          'The community contributions archive is not ready yet. Once setup completes, submissions, reviews, and publishing will be available here.'
         );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load community contributions.';
       if (/not configured|503/i.test(msg)) {
         setDbWarning(
-          'The historical records PostgreSQL database is not configured in this environment yet. Connect your database credentials to store and review community contributions.'
+          'The historical records archive is not connected in this environment yet. Once connected, you can submit and review community contributions here.'
         );
       } else {
         setErrorMsg(msg);

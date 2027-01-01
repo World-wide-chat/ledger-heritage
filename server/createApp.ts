@@ -22,8 +22,8 @@ import {
   type FamilySearchUserSummary,
 } from './oauthHelpers.ts';
 import { registerFamilySearchDiscoveryRoutes } from './familySearchDiscoveryRoutes.ts';
-import { registerSupabaseArchiveRoutes, verifyFirebaseUser } from './supabaseArchiveRoutes.ts';
-import { createApiLatencyTracker } from './databaseExpansionRoutes.ts';
+import { verifyFirebaseUser, createApiLatencyTracker } from './firebaseAuth.ts';
+import { registerFirestorePublicRoutes } from './firestorePublicRoutes.ts';
 
 function getAi(): GoogleGenAI {
   return new GoogleGenAI({
@@ -4588,7 +4588,7 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     sessionCookieBase: fsSessionCookieBase,
   });
 
-  registerSupabaseArchiveRoutes(app, { latencyTracker });
+  registerFirestorePublicRoutes(app);
 
   // FamilySearch OAuth 2.0 logout - enforce strict Origin check on cookie mutation
   app.post('/api/familysearch/auth/logout', (req, res) => {

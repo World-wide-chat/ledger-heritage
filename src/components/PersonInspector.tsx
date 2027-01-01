@@ -40,7 +40,8 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { matchPersonAgainstFirestoreArchive } from '../lib/firestoreArchive';
 import { safeReadJson, SEARCH_CATEGORIES, type DeepSearchPreset, type SearchCategory } from '../lib/deepSearch';
 import {
   apiFetchJson,
@@ -319,35 +320,25 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
       }
       setSupaSearchedSummary(summaryParts.join(' · '));
 
-      // Check database connectivity honestly before matching
-      const status = await apiFetchJson<HistoricalDbStatus>('/api/historical-db/status').catch(() => null);
-      if (status && (!status.configured || !status.schemaReady)) {
+      const uid = auth.currentUser?.uid;
+      if (!uid) {
         setSupaMatches([]);
-        setSupaDbWarning(
-          !status.configured
-            ? 'No connected historical records database is configured yet. Connect your PostgreSQL archive credentials to search actual indexed records.'
-            : 'The historical records database schema is not initialized yet. Run the database migrations before searching.'
-        );
+        setSupaDbWarning('Sign in to search the Heritage Ledger historical records archive.');
         return;
       }
 
-      const data = await apiFetchJson<{
-        results?: Array<{ profileId: string; matches: ProfileMatchItem[] }>;
-        note?: string;
-      }>('/api/historical-db/match', {
-        method: 'POST',
-        body: JSON.stringify({ profiles: [payloadProfile] }),
+      const found = await matchPersonAgainstFirestoreArchive(person, uid, {
+        alternateNames: payloadProfile.alternateNames,
+        placesOfResidence: payloadProfile.placesOfResidence,
+        parentNames: payloadProfile.parentNames,
+        spouseNames: payloadProfile.spouseNames,
       });
 
-      const group = data.results?.[0];
-      const found = group?.matches || [];
       setSupaMatches(found);
-      setSupaMatchNote(data.note || '');
+      setSupaMatchNote('Matched directly against Heritage Ledger records stored in Firebase Firestore.');
       if (found.length === 0) {
         setStatusMsg(
-          status && status.totalRecords === 0
-            ? 'The connected historical database currently has 0 indexed records.'
-            : 'No matching historical records found for this person in the connected database.'
+          'No matching historical records found for this person yet. Add records in Archives > Historical Records Database to match them automatically.'
         );
       } else {
         setStatusMsg(
