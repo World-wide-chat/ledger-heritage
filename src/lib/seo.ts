@@ -3,12 +3,13 @@ export interface PageSeoOptions {
   description: string;
   canonicalPath?: string;
   indexable: boolean;
+  ogType?: 'website' | 'article';
   jsonLd?: Record<string, unknown> | null;
 }
 
-const DEFAULT_TITLE = 'Heritage Ledger — Family History & Archival Research';
+const DEFAULT_TITLE = 'Heritage Ledger — Family History & Public Archives';
 const DEFAULT_DESCRIPTION =
-  'Explore public historical record collections, global archive directories, and verified genealogy citations with privacy-first living-person protection.';
+  'Explore public historical record collections, archive repositories, and sourced citations with privacy-first living-person protection.';
 
 function setMetaByName(name: string, content: string): void {
   if (typeof document === 'undefined') return;
@@ -54,7 +55,8 @@ function setDynamicJsonLd(data: Record<string, unknown> | null | undefined): voi
   const script = existing || document.createElement('script');
   script.id = id;
   script.setAttribute('type', 'application/ld+json');
-  script.textContent = JSON.stringify(data);
+  // Escape '<' so untrusted strings can never terminate the script element
+  script.textContent = JSON.stringify(data).replace(/</g, '\\u003c');
   if (!existing) document.head.appendChild(script);
 }
 
@@ -73,6 +75,7 @@ export function applyPageSeo(options: PageSeoOptions): void {
   document.title = title;
   setMetaByName('description', description);
   setMetaByName('robots', options.indexable ? 'index, follow' : 'noindex, nofollow');
+  setMetaByProperty('og:type', options.ogType || 'website');
   setMetaByProperty('og:title', title);
   setMetaByProperty('og:description', description);
   setMetaByProperty('og:url', canonicalUrl);
