@@ -334,7 +334,7 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
       setLeaderboard(leaderRes.leaderboard || []);
       if (contribRes.schemaMissing) {
         setDbWarning(
-          'The Supabase community contributions tables are not installed yet. Run 001_historical_records_schema.sql and 007_community_contributions.sql in the Supabase SQL Editor to enable submissions, reviews, and publishing.'
+          'The Supabase community contributions tables are not installed yet. Run supabase/migrations/012_safe_live_schema_repair.sql in the Supabase SQL Editor (safe and preserves existing data) to enable submissions, reviews, and publishing.'
         );
       }
     } catch (err) {

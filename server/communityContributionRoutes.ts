@@ -515,7 +515,7 @@ export function registerCommunityContributionRoutes(
 
     if (error) {
       return res.status(500).json({
-        error: 'Failed to save contribution. Confirm migration 007_community_contributions.sql has been applied.',
+        error: 'Failed to save contribution. Run supabase/migrations/012_safe_live_schema_repair.sql in the Supabase SQL Editor and retry.',
       });
     }
 
@@ -1042,7 +1042,7 @@ export function registerCommunityContributionRoutes(
     if (error) {
       return res.status(500).json({
         error:
-          'Could not save source verification status. Re-run migration 007_community_contributions.sql to add the source_verified columns.',
+          'Could not save source verification status. Run supabase/migrations/012_safe_live_schema_repair.sql (or 007_community_contributions.sql) to add the source_verified columns.',
       });
     }
     if (!updated) {
