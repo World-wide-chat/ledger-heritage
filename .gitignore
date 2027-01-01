@@ -8,3 +8,6 @@ coverage/
 !.env.example
 .dev.vars*
 .wrangler/
+public/assets/aistudio/
+.aistudio/
+*.tsbuildinfo
