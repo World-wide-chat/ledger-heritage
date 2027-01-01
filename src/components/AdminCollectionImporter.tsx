@@ -890,9 +890,6 @@ export const AdminCollectionImporter: React.FC<AdminCollectionImporterProps> = (
           })}
         </div>
         <div className="flex items-center gap-2 ml-auto">
-          <span className="text-[11px] text-zinc-500 hidden sm:inline">
-            Schema: <code className="font-mono">{migrationVersion || 'firestore-v1'}</code>
-          </span>
           <button
             type="button"
             onClick={() => void handleDownloadBackup()}

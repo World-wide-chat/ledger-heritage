@@ -700,18 +700,6 @@ export const DatabaseExpansionPanel: React.FC<Props> = ({
         </button>
       </div>
 
-      {overview && !overview.schemaReady && (
-        <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold">Archive Expansion Setup Pending</p>
-            <p>
-              Collection prioritization, acquisition workflows, licensing registry, checkpoint recovery logs, maintenance logs, and performance/backup tracking will activate once database setup completes.
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* KPI Strip */}
       {s && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

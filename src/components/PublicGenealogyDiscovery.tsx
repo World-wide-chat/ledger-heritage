@@ -1094,11 +1094,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
                 </div>
               ) : searchResults.length === 0 ? (
                 <p className="text-xs text-zinc-500 p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
-                  {overview?.connected === false
-                    ? 'The public historical records database is not connected yet.'
-                    : searchMissingTable || overview?.recordsTableMissing
-                      ? 'The public historical records index is not available yet. Approved records will appear here once published.'
-                      : 'No approved public records matched your search criteria.'}
+                  No approved public records matched your search criteria.
                 </p>
               ) : (
                 <>
@@ -1655,11 +1651,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <p className="text-xs text-zinc-500"><Loader2 className="w-4 h-4 animate-spin inline mr-2" />Loading regional records...</p>
           ) : searchResults.length === 0 ? (
             <p className="text-xs text-zinc-500 p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
-              {overview?.connected === false
-                ? 'Regional public records will populate automatically once the historical archive is connected.'
-                : searchMissingTable || overview?.recordsTableMissing
-                  ? 'Regional public records are not published yet.'
-                  : 'No approved public records are currently indexed for this region.'}
+              No approved public records are currently indexed for this region.
             </p>
           ) : (
             <>
@@ -1727,11 +1719,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
             <p className="text-xs text-zinc-500"><Loader2 className="w-4 h-4 animate-spin inline mr-2" />Loading category records...</p>
           ) : searchResults.length === 0 ? (
             <p className="text-xs text-zinc-500 p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
-              {overview?.connected === false
-                ? 'Category listings will populate automatically once the historical archive is connected.'
-                : searchMissingTable || overview?.recordsTableMissing
-                  ? 'Category records are not published yet.'
-                  : 'No approved public records are indexed in this category yet.'}
+              No approved public records are indexed in this category yet.
             </p>
           ) : (
             <>

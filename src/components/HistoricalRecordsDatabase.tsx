@@ -1069,18 +1069,14 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
       </div>
 
       {/* Honest Notice when historical archive service is unavailable */}
-      {(!status?.configured || !status?.schemaReady) && (
+      {status && (!status.configured || !status.schemaReady) && (
         <div className="border border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-2 text-sm text-amber-950 dark:text-amber-100">
           <div className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            {!status?.configured
-              ? 'Historical records archive is not connected yet'
-              : 'Historical records archive setup is still in progress'}
+            Historical records archive setup is still in progress
           </div>
           <p className="text-xs leading-relaxed">
-            {!status?.configured
-              ? 'No published historical archive records are available in this environment yet. Your personal family trees, timelines, and saved citations remain fully available.'
-              : 'The historical archive catalog is initializing and will appear here once setup completes. No placeholder records are shown.'}
+            The historical archive catalog is initializing and will appear here once setup completes.
           </p>
         </div>
       )}

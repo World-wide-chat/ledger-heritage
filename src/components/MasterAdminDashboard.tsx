@@ -824,7 +824,6 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
             Manage connectors, authorized imports/exports, record accuracy, duplicates, member submissions, storage, licenses, jobs, logs, and backups.
-            {migrationVersion ? ` Schema v${migrationVersion}.` : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -887,19 +886,6 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
             </div>
           ) : m ? (
             <>
-              {/* Honest Schema Health Notice */}
-              {Array.isArray(m.missingTables) && m.missingTables.length > 0 && (
-                <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                  <p className="font-semibold flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    Missing archive tables detected ({m.missingTables.length})
-                  </p>
-                  <p className="leading-relaxed">
-                    Database setup is pending for these tables:{' '}
-                    <span className="font-mono">{m.missingTables.join(', ')}</span>.
-                  </p>
-                </div>
-              )}
 
               {/* KPI Grid (6 Primary Metrics) */}
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
@@ -1978,16 +1964,10 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-medium rounded-full border ${
                   !dashboard
                     ? 'bg-zinc-100 text-zinc-700 border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
-                    : (m?.missingTables?.length || 0) > 0
-                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/50'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/50'
                 }`}
               >
-                {!dashboard
-                  ? 'Not Loaded'
-                  : (m?.missingTables?.length || 0) > 0
-                    ? `Connected · ${m?.missingTables?.length} table(s) missing`
-                    : 'Connected · Monitored tables present'}
+                {!dashboard ? 'Not Loaded' : 'Connected · Firestore Archive'}
               </span>
             </div>
 
@@ -2011,18 +1991,6 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                 </p>
               </div>
             </div>
-
-            {(m?.missingTables?.length || 0) > 0 && (
-              <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                <p className="font-medium flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  Missing archive table(s):
-                </p>
-                <p className="font-mono text-[11px] break-words">
-                  {m?.missingTables?.join(', ')}
-                </p>
-              </div>
-            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2126,11 +2094,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
               </span>
             </div>
 
-            {m?.missingTables?.includes('backup_snapshots_log') ? (
-              <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200">
-                The backup history log is not initialized yet. Once database setup completes, backup and restore activity will appear here.
-              </div>
-            ) : (dashboard?.backupHistory || []).length === 0 ? (
+            {(dashboard?.backupHistory || []).length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 text-center">
                 No verified backups or dry-runs logged yet. Export a JSON backup or run a restore dry-run.
               </p>
