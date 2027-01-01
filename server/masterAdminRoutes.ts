@@ -243,6 +243,8 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
         recentJobsRes,
         auditLogsRes,
         recordsSampleRes,
+        peopleRecordsRes,
+        backupLogsRes,
       ] = await Promise.all([
         safeCount(supabase, 'historical_records'),
         safeCount(supabase, 'historical_records', (q) => q.eq('is_public', true).eq('is_private', false)),
@@ -264,6 +266,8 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
           .from('historical_records')
           .select('country, modern_country, module_type, license_note, is_public')
           .limit(10000),
+        safeCount(supabase, 'historical_ancestors'),
+        supabase.from('backup_snapshots_log').select('*').order('created_at', { ascending: false }).limit(15),
       ]);
 
       // Records by country & category (computed from real rows)
@@ -310,11 +314,17 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
           : null;
         const keyConfigured = envName ? Boolean((process.env[envName] || '').trim()) : true;
         const enabled = item.enabled !== false;
-        const rawStatus = String(item.connection_status || item.last_status || '').toLowerCase();
-        let health: 'connected' | 'requires_key' | 'disabled' | 'error' = 'connected';
+        const rawStatus = String(item.connection_status || item.last_status || '').toLowerCase().trim();
+        const explicitlyConnected =
+          /(^|\b)(connected|ok|healthy|verified|success|succeeded|synced)(\b|$)/.test(rawStatus) &&
+          !rawStatus.includes('error') &&
+          !rawStatus.includes('fail') &&
+          !rawStatus.includes('untested');
+        let health: 'connected' | 'untested' | 'requires_key' | 'disabled' | 'error' = 'untested';
         if (!enabled) health = 'disabled';
         else if (!keyConfigured) health = 'requires_key';
         else if (rawStatus.includes('error') || rawStatus.includes('fail')) health = 'error';
+        else if (explicitlyConnected) health = 'connected';
 
         return {
           providerKey: String(item.provider_key || ''),
@@ -338,18 +348,43 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       });
 
       const connectedSourcesCount = sourceStatuses.filter((s) => s.health === 'connected').length;
+      const untestedSourcesCount = sourceStatuses.filter((s) => s.health === 'untested').length;
       const erroredSourcesCount = sourceStatuses.filter((s) => s.health === 'error').length;
+
+      const missingTables: string[] = [];
+      if (totalRecordsRes.missing) missingTables.push('historical_records');
+      if (collectionsCountRes.missing) missingTables.push('historical_collections');
+      if (repositoriesCountRes.missing) missingTables.push('archive_repositories');
+      if (pendingContribRes.missing) missingTables.push('historical_contributions');
+      if (pendingDupRes.missing) missingTables.push('record_duplicates');
+      if (failedJobsCountRes.missing) missingTables.push('import_jobs');
+      if (peopleRecordsRes.missing) missingTables.push('historical_ancestors');
+      if (integrationsRes.error && isMissingTableError(integrationsRes.error)) missingTables.push('api_integrations');
+      if (auditLogsRes.error && isMissingTableError(auditLogsRes.error)) missingTables.push('audit_logs');
+      if (backupLogsRes.error && isMissingTableError(backupLogsRes.error)) missingTables.push('backup_snapshots_log');
+
+      const backupHistory = (!backupLogsRes.error && Array.isArray(backupLogsRes.data) ? backupLogsRes.data : []) as Array<
+        Record<string, unknown>
+      >;
+      const lastSuccessfulBackupEntry = backupHistory.find(
+        (b) => b.verified !== false && String(b.operation || '').includes('backup')
+      ) || backupHistory.find((b) => b.verified !== false) || null;
+      const lastSuccessfulBackup = lastSuccessfulBackupEntry?.created_at
+        ? String(lastSuccessfulBackupEntry.created_at)
+        : null;
 
       return res.json({
         generatedAt: new Date().toISOString(),
         metrics: {
           totalRecords: totalRecordsRes.count,
+          totalPeopleRecords: peopleRecordsRes.count,
           publicRecords: publicRecordsRes.count,
           livingProtectedCount: livingRecordsRes.count,
           privateRecords: privateRecordsRes.count,
           collectionsCount: collectionsCountRes.count,
           repositoriesCount: repositoriesCountRes.count,
           totalConnectedSources: connectedSourcesCount,
+          untestedSources: untestedSourcesCount,
           totalConfiguredSources: sourceStatuses.length,
           erroredSources: erroredSourcesCount,
           importedDocuments,
@@ -363,12 +398,15 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
           activeImports: runningJobsCountRes.count,
           missingLicenseCount,
           aggregationTruncated: sampleRows.length >= 10000,
+          missingTables,
+          lastSuccessfulBackup,
         },
         recordsByCountry,
         recordsByCategory,
         sourceStatuses,
         recentJobs: recentJobsRes.data || [],
         recentActivity: auditLogsRes.data || [],
+        backupHistory,
       });
     } catch (err) {
       console.error('Master admin dashboard error:', err);

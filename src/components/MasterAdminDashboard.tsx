@@ -66,12 +66,14 @@ type MasterTab =
 
 interface DashboardMetrics {
   totalRecords: number;
+  totalPeopleRecords?: number;
   publicRecords: number;
   livingProtectedCount: number;
   privateRecords: number;
   collectionsCount: number;
   repositoriesCount: number;
   totalConnectedSources: number;
+  untestedSources?: number;
   totalConfiguredSources: number;
   erroredSources: number;
   importedDocuments: number;
@@ -85,6 +87,8 @@ interface DashboardMetrics {
   activeImports: number;
   missingLicenseCount: number;
   aggregationTruncated: boolean;
+  missingTables?: string[];
+  lastSuccessfulBackup?: string | null;
 }
 
 interface SourceStatusRow {
@@ -98,7 +102,7 @@ interface SourceStatusRow {
   authEnvVar: string | null;
   keyConfigured: boolean;
   enabled: boolean;
-  health: 'connected' | 'requires_key' | 'disabled' | 'error';
+  health: 'connected' | 'untested' | 'requires_key' | 'disabled' | 'error';
   lastSyncedAt: string | null;
   lastStatus: string | null;
   recordsImported: number;
@@ -124,6 +128,7 @@ interface DashboardResponse {
     metadata?: Record<string, unknown>;
     created_at: string;
   }>;
+  backupHistory?: Array<Record<string, unknown>>;
 }
 
 interface EditableRecord {
@@ -275,7 +280,8 @@ function formatDate(iso?: string | null): string {
 }
 
 const HEALTH_STYLES: Record<SourceStatusRow['health'], { label: string; cls: string }> = {
-  connected: { label: 'Connected', cls: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300' },
+  connected: { label: 'Verified', cls: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-300' },
+  untested: { label: 'Untested', cls: 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300' },
   requires_key: { label: 'Key Required', cls: 'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-300' },
   disabled: { label: 'Disabled', cls: 'bg-zinc-200 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-400' },
   error: { label: 'Error', cls: 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-300' },
@@ -893,6 +899,20 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
             </div>
           ) : m ? (
             <>
+              {/* Honest Schema Health Notice */}
+              {Array.isArray(m.missingTables) && m.missingTables.length > 0 && (
+                <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    Missing Supabase tables detected ({m.missingTables.length})
+                  </p>
+                  <p className="leading-relaxed">
+                    Apply pending SQL migrations in the Supabase SQL Editor to activate these tables:{' '}
+                    <span className="font-mono">{m.missingTables.join(', ')}</span>.
+                  </p>
+                </div>
+              )}
+
               {/* KPI Grid (6 Primary Metrics) */}
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
                 <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
@@ -910,7 +930,13 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                     {m.totalConnectedSources}/{m.totalConfiguredSources}
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-500">
-                    {m.erroredSources > 0 ? `${m.erroredSources} error(s)` : 'All enabled healthy'}
+                    {m.totalConfiguredSources === 0
+                      ? 'No connectors installed'
+                      : m.erroredSources > 0
+                      ? `${m.erroredSources} error(s)`
+                      : (m.untestedSources || 0) > 0
+                      ? `${m.untestedSources} untested`
+                      : 'All verified'}
                   </p>
                 </div>
                 <div className="p-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
@@ -954,6 +980,38 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
                     {m.failedImports.toLocaleString()}
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-500 tabular-nums">{m.activeImports} active</p>
+                </button>
+              </div>
+
+              {/* Secondary Live Inventory & Backup Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">People &amp; Ancestor Rows</p>
+                  <p className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                    {(m.totalPeopleRecords ?? 0).toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">Archive Collections</p>
+                  <p className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                    {m.collectionsCount.toLocaleString()}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821]">
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">Archive Repositories</p>
+                  <p className="mt-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+                    {m.repositoriesCount.toLocaleString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('backup')}
+                  className="text-left p-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] hover:border-emerald-400 transition-colors cursor-pointer"
+                >
+                  <p className="text-[10px] uppercase tracking-wider text-zinc-500">Last Verified Backup</p>
+                  <p className="mt-1 text-sm font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    {m.lastSuccessfulBackup ? formatDate(m.lastSuccessfulBackup) : 'No backup logged'}
+                  </p>
                 </button>
               </div>
 
