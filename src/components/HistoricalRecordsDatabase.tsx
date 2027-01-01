@@ -361,7 +361,6 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
     }
   ) => {
     if (e) e.preventDefault();
-    if (!status?.configured || !status.schemaReady) return;
     const mod = opts?.overrideModule ?? moduleFilter;
     const nextWorldRegion = opts?.overrideWorldRegion ?? worldRegionFilter;
     const nextCountry = opts?.overrideCountry !== undefined ? opts.overrideCountry : country;
@@ -1068,18 +1067,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
         </div>
       </div>
 
-      {/* Honest Notice when historical archive service is unavailable */}
-      {status && (!status.configured || !status.schemaReady) && (
-        <div className="border border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-2 text-sm text-amber-950 dark:text-amber-100">
-          <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            Historical records archive setup is still in progress
-          </div>
-          <p className="text-xs leading-relaxed">
-            The historical archive catalog is initializing and will appear here once setup completes.
-          </p>
-        </div>
-      )}
+
 
       {bannerError && (
         <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
@@ -1389,7 +1377,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                 <div className="flex items-center gap-2">
                   <button
                     type="submit"
-                    disabled={searching || !status?.configured || !status?.schemaReady}
+                    disabled={searching}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                   >
                     {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
@@ -1762,7 +1750,7 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                   )}
                   <button
                     type="button"
-                    disabled={matching || !status?.configured || !status?.schemaReady || people.length === 0}
+                    disabled={matching || people.length === 0}
                     onClick={() => void runTreeMatching()}
                     className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
                   >
@@ -1771,15 +1759,6 @@ export const HistoricalRecordsDatabase: React.FC<HistoricalRecordsDatabaseProps>
                   </button>
                 </div>
               </div>
-
-              {(!status?.configured || !status?.schemaReady) && (
-                <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>
-                    The historical records archive is not connected yet. Only verified indexed records are searched—connect the archive to run full-tree discovery.
-                  </span>
-                </div>
-              )}
 
               {/* Live Progress Bar */}
               {(matching || matchProgress.total > 0) && (
