@@ -599,23 +599,23 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
                   </div>
 
                   {provider && !provider.checkoutReady && (
-                    <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
-                      <p className="font-semibold">PayPal Recurring Plan Billing Not Connected Yet</p>
+                    <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                      <p className="font-semibold">PayPal API Credentials Needed for Automated Tier Activation</p>
                       <p>
-                        Automated paid tier upgrades require PayPal REST credentials and plan IDs ({provider.missingEnvVars.join(', ')}) to be configured and tested by an administrator.
+                        Add {provider.missingEnvVars.filter((v) => v !== 'PAYPAL_WEBHOOK_ID').join(' and ')} in Settings &gt; Secrets to enable automated PayPal checkout, subscription renewal controls, and verified receipts.
                       </p>
                       {provider.hostedPaymentUrl && isSafeHttpUrl(provider.hostedPaymentUrl) && (
-                        <p>
-                          Direct PayPal payment link ({provider.hostedButtonId}):{' '}
+                        <div className="pt-0.5">
                           <a
                             href={provider.hostedPaymentUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="underline font-medium"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#FFD140] hover:bg-[#f5c733] text-black font-semibold transition-colors"
                           >
-                            Open PayPal Checkout
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Pay Directly with PayPal ({provider.hostedButtonId})
                           </a>
-                        </p>
+                        </div>
                       )}
                     </div>
                   )}
@@ -625,16 +625,8 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
                       const isCurrent = meData?.member.planTier === plan.tier;
                       const priceCents =
                         billingCycle === 'year' ? plan.annualPriceCents : plan.monthlyPriceCents;
-                      const intervalConfigured =
-                        plan.tier === 'free' ||
-                        (plan.tier === 'premium' &&
-                          (billingCycle === 'month'
-                            ? provider?.configuredIntervals.premiumMonthly
-                            : provider?.configuredIntervals.premiumAnnual)) ||
-                        (plan.tier === 'family' &&
-                          (billingCycle === 'month'
-                            ? provider?.configuredIntervals.familyMonthly
-                            : provider?.configuredIntervals.familyAnnual));
+                      const checkoutAvailable =
+                        plan.tier === 'free' || Boolean(provider?.checkoutReady || provider?.configured);
 
                       return (
                         <div
@@ -697,8 +689,7 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
                               disabled={
                                 isCurrent ||
                                 checkoutBusyTier === plan.tier ||
-                                !provider?.configured ||
-                                !intervalConfigured
+                                !checkoutAvailable
                               }
                               onClick={() => void handleStartCheckout(plan.tier as 'premium' | 'family')}
                               className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 min-h-[42px] text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -706,8 +697,8 @@ export const MembershipPortal: React.FC<MembershipPortalProps> = ({
                               {checkoutBusyTier === plan.tier && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                               {isCurrent
                                 ? 'Current Active Plan'
-                                : !provider?.configured || !intervalConfigured
-                                  ? 'Requires PayPal Plan Setup'
+                                : !checkoutAvailable
+                                  ? 'Requires PayPal API Setup'
                                   : `Upgrade with PayPal (${formatTierLabel(plan.tier)})`}
                             </button>
                           )}

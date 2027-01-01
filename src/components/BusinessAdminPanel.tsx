@@ -329,20 +329,22 @@ export const BusinessAdminPanel: React.FC = () => {
 
             <p className="text-xs text-zinc-600 dark:text-zinc-400">{data.metrics.revenue.note}</p>
 
-            <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 text-xs flex flex-wrap items-center justify-between gap-2">
-              <span className="text-zinc-600 dark:text-zinc-400">
-                Connected PayPal Hosted Button ID:{' '}
-                <code className="font-mono text-zinc-900 dark:text-zinc-100">{data.paypal.hostedButtonId}</code>
-              </span>
-              <a
-                href={data.paypal.hostedPaymentUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-emerald-800 dark:text-emerald-400 hover:underline font-medium"
-              >
-                Open PayPal Checkout Link
-              </a>
-            </div>
+            {data.paypal.hostedButtonId && data.paypal.hostedPaymentUrl && (
+              <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 text-xs flex flex-wrap items-center justify-between gap-2">
+                <span className="text-zinc-600 dark:text-zinc-400">
+                  Connected PayPal Hosted Button ID:{' '}
+                  <code className="font-mono text-zinc-900 dark:text-zinc-100">{data.paypal.hostedButtonId}</code>
+                </span>
+                <a
+                  href={data.paypal.hostedPaymentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-emerald-800 dark:text-emerald-400 hover:underline font-medium"
+                >
+                  Open PayPal Checkout Link
+                </a>
+              </div>
+            )}
 
             {data.paypal.missingEnvVars.length > 0 && (
               <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200 dark:border-zinc-800 text-xs space-y-1.5">

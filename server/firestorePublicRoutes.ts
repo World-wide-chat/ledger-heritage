@@ -7,6 +7,23 @@ import {
   WORLD_REGIONS,
 } from './internationalGenealogy.ts';
 import { verifyFirebaseUser } from './firebaseAuth.ts';
+import {
+  ARCHIVE_ADMIN_EMAIL,
+  buildPaymentProviderStatus,
+  createPayPalCheckoutSession,
+  getBusinessAdminOverviewPayload,
+  getEffectivePlans,
+  getMemberFullPayload,
+  getPayPalWebBase,
+  getPolicyState,
+  performPayPalSubscriptionAction,
+  processVerifiedPayPalWebhook,
+  saveBusinessPolicyConfig,
+  updateMemberByAdmin,
+  updateMemberProfileDetails,
+  upsertMemberAccount,
+  verifyPayPalCheckout,
+} from './paypalService.ts';
 
 function isAllowedExternalUrl(raw: string): boolean {
   try {
@@ -331,8 +348,6 @@ const MEMBERSHIP_PLANS = [
     ],
   },
 ];
-
-const ARCHIVE_ADMIN_EMAIL = 'donaldridley41@gmail.com';
 
 export function registerFirestorePublicRoutes(app: Express): void {
   // International taxonomy & multi-script/multi-calendar normalizer (stateless server helper)
@@ -769,47 +784,28 @@ export function registerFirestorePublicRoutes(app: Express): void {
     return res.status(404).json({ error: 'Public record not found.' });
   });
 
-  const buildPaymentProviderStatus = () => {
-    const hasPaypal = Boolean(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET);
-    const missingEnvVars: string[] = [];
-    if (!process.env.PAYPAL_CLIENT_ID) missingEnvVars.push('PAYPAL_CLIENT_ID');
-    if (!process.env.PAYPAL_CLIENT_SECRET) missingEnvVars.push('PAYPAL_CLIENT_SECRET');
-    return {
-      provider: 'paypal' as const,
-      configured: hasPaypal,
-      checkoutReady: false,
-      webhookConfigured: Boolean(process.env.PAYPAL_WEBHOOK_ID),
-      mode: (hasPaypal ? 'sandbox' : 'unconfigured') as 'live' | 'sandbox' | 'unconfigured',
-      hostedButtonId: '',
-      hostedPaymentUrl: '',
-      autopayUrl: 'https://www.paypal.com/myaccount/autopay/',
-      missingEnvVars,
-      configuredIntervals: {
-        premiumMonthly: Boolean(process.env.PAYPAL_PLAN_PREMIUM_MONTHLY),
-        premiumAnnual: Boolean(process.env.PAYPAL_PLAN_PREMIUM_ANNUAL),
-        familyMonthly: Boolean(process.env.PAYPAL_PLAN_FAMILY_MONTHLY),
-        familyAnnual: Boolean(process.env.PAYPAL_PLAN_FAMILY_ANNUAL),
-      },
-    };
-  };
-
-  const buildDefaultPolicy = () => ({
-    enforcePlanLimits: false,
-    allowFamilyInvitesWithoutGate: true,
-    trialDays: 0,
-    updatedByEmail: null,
-    updatedAt: new Date().toISOString(),
-  });
-
-  // Membership Endpoints (free Firestore-backed tier)
+  // Membership & PayPal Checkout / Subscriptions / Webhook Routes
   app.get('/api/membership/plans', (_req: Request, res: Response) => {
     return res.json({
       dbConfigured: true,
       schemaReady: true,
-      plans: MEMBERSHIP_PLANS,
-      policy: buildDefaultPolicy(),
+      plans: getEffectivePlans(),
+      policy: getPolicyState(),
       paymentProvider: buildPaymentProviderStatus(),
     });
+  });
+
+  app.post('/api/membership/sync-account', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in required.' });
+    const body = (req.body || {}) as { displayName?: string };
+    const { member, newlyRegistered } = upsertMemberAccount({
+      uid: user.uid,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      displayName: body.displayName,
+    });
+    return res.json({ ok: true, newlyRegistered, member });
   });
 
   app.get('/api/membership/me', async (req: Request, res: Response) => {
@@ -817,121 +813,223 @@ export function registerFirestorePublicRoutes(app: Express): void {
     if (!user) {
       return res.status(401).json({ error: 'Sign in to view your membership.' });
     }
-    const now = new Date().toISOString();
-    const isAdmin = Boolean(user.emailVerified && user.email === ARCHIVE_ADMIN_EMAIL);
-    const policy = buildDefaultPolicy();
-    return res.json({
-      dbConfigured: true,
-      schemaReady: true,
-      persistedInDatabase: true,
-      member: {
-        firebaseUid: user.uid,
+    return res.json(
+      getMemberFullPayload({
+        uid: user.uid,
         email: user.email,
-        displayName: user.email.split('@')[0] || 'Member',
-        bio: '',
-        researchFocus: '',
-        role: isAdmin ? 'admin' : 'member',
-        planTier: 'free',
-        membershipStatus: 'free',
-        billingInterval: 'none',
-        paypalPayerId: null,
-        paypalSubscriptionId: null,
-        currentPeriodStart: null,
-        currentPeriodEnd: null,
-        cancelAtPeriodEnd: false,
-        canceledAt: null,
-        manualOverrideReason: null,
-        storageUsedBytes: 0,
-        firstRegisteredAt: now,
-        lastSeenAt: now,
-      },
-      entitlements: {
-        effectiveTier: 'free',
-        isAdmin,
-        enforcePlanLimits: false,
-        storageLimitMb: 250,
-        maxTrees: 10,
-        maxFamilySeats: 10,
-        canUseExpandedTreeTools: true,
-        canUseAdvancedSearch: true,
-        canUseAdvancedMatching: true,
-        canUseExtraStorage: true,
-        canUseAdditionalResearchTools: true,
-        canInviteFamilyGroup: true,
-      },
-      policy,
-      plans: MEMBERSHIP_PLANS,
-      invoices: [],
-      familyGroup: null,
-      activity: [],
-      paymentProvider: buildPaymentProviderStatus(),
+        emailVerified: user.emailVerified,
+      })
+    );
+  });
+
+  const handleProfileSave = async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in required.' });
+    const body = (req.body || {}) as {
+      displayName?: string;
+      bio?: string;
+      researchFocus?: string;
+    };
+    const member = updateMemberProfileDetails({
+      uid: user.uid,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      displayName: body.displayName,
+      bio: body.bio,
+      researchFocus: body.researchFocus,
+    });
+    return res.json({ ok: true, member });
+  };
+  app.patch('/api/membership/profile', handleProfileSave);
+  app.post('/api/membership/profile', handleProfileSave);
+
+  app.post('/api/membership/checkout', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in to upgrade your membership.' });
+    const status = buildPaymentProviderStatus();
+    if (!status.configured) {
+      return res.status(503).json({
+        error: `PayPal checkout is not configured on the server yet (${status.missingEnvVars.join(', ')}).`,
+        missingEnvVars: status.missingEnvVars,
+        hostedPaymentUrl: status.hostedPaymentUrl,
+      });
+    }
+    const body = (req.body || {}) as {
+      planTier?: string;
+      billingInterval?: string;
+      checkoutMode?: string;
+      successUrl?: string;
+      cancelUrl?: string;
+    };
+    try {
+      const session = await createPayPalCheckoutSession({
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        planTier: String(body.planTier || ''),
+        billingInterval: String(body.billingInterval || 'month'),
+        checkoutMode: body.checkoutMode ? String(body.checkoutMode) : undefined,
+        successUrl: typeof body.successUrl === 'string' ? body.successUrl : undefined,
+        cancelUrl: typeof body.cancelUrl === 'string' ? body.cancelUrl : undefined,
+        req,
+      });
+      return res.json(session);
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to start PayPal checkout session.',
+      });
+    }
+  });
+
+  app.post('/api/membership/checkout/verify', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in to verify your PayPal payment.' });
+    const status = buildPaymentProviderStatus();
+    if (!status.configured) {
+      return res.status(503).json({
+        error: 'PayPal verification is not configured on the server yet.',
+      });
+    }
+    const body = (req.body || {}) as {
+      subscriptionId?: string;
+      orderId?: string;
+      token?: string;
+    };
+    try {
+      const result = await verifyPayPalCheckout({
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        subscriptionId: typeof body.subscriptionId === 'string' ? body.subscriptionId : undefined,
+        orderId:
+          typeof body.orderId === 'string'
+            ? body.orderId
+            : typeof body.token === 'string'
+              ? body.token
+              : undefined,
+      });
+      return res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to verify PayPal checkout.';
+      const code = msg.toLowerCase().includes('another') || msg.toLowerCase().includes('different') ? 403 : 400;
+      return res.status(code).json({ error: msg });
+    }
+  });
+
+  app.post('/api/membership/portal', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in required.' });
+    return res.json({
+      portalUrl: `${getPayPalWebBase()}/myaccount/autopay/`,
     });
   });
 
-  app.get('/api/membership/admin/overview', async (req: Request, res: Response) => {
+  app.post('/api/membership/subscription/:action', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user) return res.status(401).json({ error: 'Sign in required.' });
+    const action = String(req.params.action || '');
+    if (action !== 'cancel' && action !== 'suspend' && action !== 'resume') {
+      return res.status(400).json({ error: 'Unsupported subscription action.' });
+    }
+    try {
+      const result = await performPayPalSubscriptionAction({
+        uid: user.uid,
+        email: user.email,
+        action,
+      });
+      return res.json(result);
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to update PayPal subscription.',
+      });
+    }
+  });
+
+  app.post('/api/membership/paypal/webhook', async (req: Request, res: Response) => {
+    try {
+      const result = await processVerifiedPayPalWebhook(req);
+      return res.json(result);
+    } catch (err) {
+      const statusCode =
+        typeof (err as { statusCode?: number }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 400;
+      return res.status(statusCode).json({
+        error: err instanceof Error ? err.message : 'PayPal webhook verification failed.',
+      });
+    }
+  });
+
+  const handleAdminOverview = async (req: Request, res: Response) => {
     const user = await verifyFirebaseUser(req);
     if (!user || !user.emailVerified || user.email !== ARCHIVE_ADMIN_EMAIL) {
       return res.status(403).json({ error: 'Administrator access required.' });
     }
-    const now = new Date().toISOString();
-    const paypal = buildPaymentProviderStatus();
-    return res.json({
-      dbConfigured: true,
-      schemaReady: true,
-      paypal,
-      policy: buildDefaultPolicy(),
-      plans: MEMBERSHIP_PLANS,
-      metrics: {
-        totalRegisteredMembers: 1,
-        activeMemberships: 1,
-        activePaidMemberships: 0,
-        newRegistrations7d: 0,
-        newRegistrations30d: 1,
-        canceledMemberships: 0,
-        pastDueMemberships: 0,
-        tierBreakdown: { free: 1, premium: 0, family: 0, admin: 1 },
-        statusBreakdown: { free: 1, active: 0, trialing: 0, past_due: 0, canceled: 0 },
-        revenue: {
-          connected: paypal.configured,
-          currency: 'usd',
-          totalCollectedCents: 0,
-          monthlyRecurringRevenueCents: 0,
-          paidInvoicesCount: 0,
-          note: 'Membership accounts run on Firebase Firestore with free open-access limits enabled.',
-        },
-      },
-      members: [
-        {
-          firebaseUid: user.uid,
-          email: user.email,
-          displayName: user.email.split('@')[0] || 'Administrator',
-          bio: '',
-          researchFocus: '',
-          role: 'admin',
-          planTier: 'free',
-          membershipStatus: 'free',
-          billingInterval: 'none',
-          paypalPayerId: null,
-          paypalSubscriptionId: null,
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-          cancelAtPeriodEnd: false,
-          canceledAt: null,
-          manualOverrideReason: null,
-          storageUsedBytes: 0,
-          firstRegisteredAt: now,
-          lastSeenAt: now,
-        },
-      ],
-      recentInvoices: [],
-      recentActivity: [],
-    });
+    return res.json(
+      getBusinessAdminOverviewPayload({
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+      })
+    );
+  };
+  app.get('/api/membership/admin/overview', handleAdminOverview);
+  app.get('/api/admin/business/overview', handleAdminOverview);
+
+  app.patch('/api/admin/business/policy', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req);
+    if (!user || !user.emailVerified || user.email !== ARCHIVE_ADMIN_EMAIL) {
+      return res.status(403).json({ error: 'Administrator access required.' });
+    }
+    const body = (req.body || {}) as {
+      enforcePlanLimits?: boolean;
+      allowFamilyInvitesWithoutGate?: boolean;
+      plans?: Array<{
+        tier: 'free' | 'premium' | 'family';
+        storageLimitMb: number;
+        maxTrees: number;
+        maxFamilySeats: number;
+      }>;
+    };
+    return res.json(
+      saveBusinessPolicyConfig({
+        adminEmail: user.email,
+        enforcePlanLimits: Boolean(body.enforcePlanLimits),
+        allowFamilyInvitesWithoutGate: Boolean(body.allowFamilyInvitesWithoutGate ?? true),
+        plans: body.plans,
+      })
+    );
   });
 
-  app.post('/api/membership/profile', async (req: Request, res: Response) => {
+  app.patch('/api/admin/business/members/:uid', async (req: Request, res: Response) => {
     const user = await verifyFirebaseUser(req);
-    if (!user) return res.status(401).json({ error: 'Sign in required.' });
-    return res.json({ ok: true });
+    if (!user || !user.emailVerified || user.email !== ARCHIVE_ADMIN_EMAIL) {
+      return res.status(403).json({ error: 'Administrator access required.' });
+    }
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid) {
+      return res.status(400).json({ error: 'Target user UID is required.' });
+    }
+    const body = (req.body || {}) as {
+      role?: 'member' | 'admin';
+      planTier?: 'free' | 'premium' | 'family';
+      reason?: string;
+    };
+    try {
+      return res.json(
+        updateMemberByAdmin({
+          adminEmail: user.email,
+          targetUid,
+          role: body.role,
+          planTier: body.planTier,
+          reason: body.reason,
+        })
+      );
+    } catch (err) {
+      return res.status(404).json({
+        error: err instanceof Error ? err.message : 'Member account not found.',
+      });
+    }
   });
 
   app.all('/api/historical-db/*', (_req: Request, res: Response) => {

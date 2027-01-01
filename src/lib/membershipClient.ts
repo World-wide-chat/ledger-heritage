@@ -263,23 +263,28 @@ export function updateMemberProfileApi(payload: {
 export function createPayPalCheckout(payload: {
   planTier: 'premium' | 'family';
   billingInterval: 'month' | 'year';
+  checkoutMode?: 'subscription' | 'order';
   successUrl?: string;
   cancelUrl?: string;
-}): Promise<{ checkoutUrl: string; subscriptionId: string }> {
+}): Promise<{ checkoutUrl: string; subscriptionId: string; orderId?: string; flow?: 'subscription' | 'order' }> {
   return apiFetchJson('/api/membership/checkout', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
-export function verifyPayPalCheckoutSession(subscriptionId: string): Promise<{
+export function verifyPayPalCheckoutSession(
+  input: string | { subscriptionId?: string; orderId?: string; token?: string }
+): Promise<{
   ok: boolean;
   planTier: MembershipTier;
   membershipStatus: MembershipStatus;
 }> {
+  const payload =
+    typeof input === 'string' ? { subscriptionId: input } : input;
   return apiFetchJson('/api/membership/checkout/verify', {
     method: 'POST',
-    body: JSON.stringify({ subscriptionId }),
+    body: JSON.stringify(payload),
   });
 }
 

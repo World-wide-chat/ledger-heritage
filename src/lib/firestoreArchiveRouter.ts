@@ -1118,12 +1118,15 @@ function compareProfileWithRecord(profile: MatchProfileInput, rec: HistoricalDbR
 // ---------- Main Router Intercepting /api/historical-db, /api/public/archive, /api/membership, /api/admin/business ----------
 
 export function shouldHandleViaFirestore(url: string): boolean {
+  const path = url.split('?')[0];
   return (
-    url.startsWith('/api/historical-db/') ||
-    url === '/api/historical-db' ||
-    url.startsWith('/api/public/archive/') ||
-    url.startsWith('/api/membership/') ||
-    url.startsWith('/api/admin/business/')
+    path.startsWith('/api/historical-db/') ||
+    path === '/api/historical-db' ||
+    path.startsWith('/api/public/archive/') ||
+    path === '/api/membership/sync-account' ||
+    path === '/api/membership/me' ||
+    path === '/api/membership/profile' ||
+    path.startsWith('/api/membership/family-group')
   );
 }
 
@@ -3158,29 +3161,31 @@ export async function handleFirestoreApiRequest<T>(url: string, init: RequestIni
     }
   }
 
-  // 13. MEMBERSHIP & FAMILY GROUPS (Firestore users/{uid} + familyGroups)
-  if (path.startsWith('/api/membership/') || path.startsWith('/api/admin/business/')) {
-    const ops = getOpsState();
-    const plansResp = await (await fetch('/api/membership/plans')).json();
-    if (path === '/api/membership/plans') {
-      return { ...plansResp, policy: ops.membershipPolicy } as T;
-    }
-
+  // 13. MEMBERSHIP & FAMILY GROUPS (Firestore users/{uid} + familyGroups merged with server PayPal state)
+  if (path.startsWith('/api/membership/')) {
     const user = auth.currentUser;
     if (!user) throw new Error('Sign in required.');
     const userRef = doc(db, 'users', user.uid);
+    const getBearerHeaders = async (hasBody = false): Promise<Record<string, string>> => {
+      const headers: Record<string, string> = {};
+      if (hasBody) headers['Content-Type'] = 'application/json';
+      try {
+        const token = await user.getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      } catch {
+        // Handled server-side
+      }
+      return headers;
+    };
 
     if (path === '/api/membership/sync-account' && method === 'POST') {
       const snap = await getDoc(userRef);
-      const now = new Date().toISOString();
-      const dName = safeStr(String(body.displayName || user.displayName || user.email?.split('@')[0] || 'Member'), 100);
+      const dName = safeStr(String(body.displayName || user.displayName || user.email?.split('@')[0] || 'Member'), 120);
       if (!snap.exists()) {
         await setDoc(userRef, {
           uid: user.uid,
           email: user.email || '',
           displayName: dName,
-          role: 'member',
-          planTier: 'free',
           bio: '',
           researchFocus: '',
           createdAt: serverTimestamp(),
@@ -3192,6 +3197,15 @@ export async function handleFirestoreApiRequest<T>(url: string, init: RequestIni
           updatedAt: serverTimestamp(),
         });
       }
+      const serverRes = await fetch('/api/membership/sync-account', {
+        method: 'POST',
+        headers: await getBearerHeaders(true),
+        body: JSON.stringify({ displayName: dName }),
+      });
+      if (serverRes.ok) {
+        return (await serverRes.json()) as T;
+      }
+      const now = new Date().toISOString();
       return {
         ok: true,
         newlyRegistered: !snap.exists(),
@@ -3220,8 +3234,16 @@ export async function handleFirestoreApiRequest<T>(url: string, init: RequestIni
     }
 
     if (path === '/api/membership/me' && method === 'GET') {
-      const snap = await getDoc(userRef);
+      const [snap, serverRes] = await Promise.all([
+        getDoc(userRef),
+        fetch('/api/membership/me', { headers: await getBearerHeaders(false) }),
+      ]);
       const uData = (snap.exists() ? snap.data() : {}) as Record<string, unknown>;
+      const serverData = serverRes.ok ? ((await serverRes.json()) as Record<string, unknown>) : null;
+      if (!serverRes.ok || !serverData) {
+        throw new Error('Unable to load verified membership profile from server.');
+      }
+
       let fgInfo = null;
       try {
         const fgSnap = await getDocs(
@@ -3230,101 +3252,90 @@ export async function handleFirestoreApiRequest<T>(url: string, init: RequestIni
         if (!fgSnap.empty) {
           const g = fgSnap.docs[0];
           const gd = g.data() as Record<string, unknown>;
+          const invited = Array.isArray(gd.invitedEmails) ? gd.invitedEmails : [];
           fgInfo = {
             id: g.id,
             ownerUid: String(gd.ownerUid || user.uid),
             groupName: String(gd.groupName || 'Family Research Circle'),
             description: String(gd.description || ''),
-            maxSeats: 10,
+            maxSeats: Number(gd.maxSeats || 10),
             isGroupOwner: true,
-            members: Array.isArray(gd.members) ? gd.members : [],
+            members: invited.map((em, idx) => ({
+              id: `inv_${idx}`,
+              memberUid: null,
+              invitedEmail: String(em),
+              role: 'viewer',
+              inviteCode: String(gd.inviteCode || ''),
+              status: 'pending',
+              joinedAt: null,
+              createdAt: toIsoString(gd.createdAt),
+            })),
           };
         }
       } catch {
         // Group optional
       }
 
-      const now = new Date().toISOString();
+      const serverMember = (serverData.member || {}) as Record<string, unknown>;
       return {
-        dbConfigured: true,
-        schemaReady: true,
-        persistedInDatabase: true,
+        ...serverData,
         member: {
-          firebaseUid: user.uid,
-          email: user.email || String(uData.email || ''),
-          displayName: String(uData.displayName || user.displayName || user.email?.split('@')[0] || 'Member'),
-          bio: String(uData.bio || ''),
-          researchFocus: String(uData.researchFocus || ''),
-          role: adminMode ? 'admin' : 'member',
-          planTier: (uData.planTier as string) || 'free',
-          membershipStatus: 'free',
-          billingInterval: 'none',
-          paypalPayerId: null,
-          paypalSubscriptionId: null,
-          currentPeriodStart: null,
-          currentPeriodEnd: null,
-          cancelAtPeriodEnd: false,
-          canceledAt: null,
-          manualOverrideReason: null,
-          storageUsedBytes: 0,
-          firstRegisteredAt: toIsoString(uData.createdAt || now),
-          lastSeenAt: now,
+          ...serverMember,
+          displayName: String(uData.displayName || serverMember.displayName || user.displayName || 'Member'),
+          bio: String(uData.bio || serverMember.bio || ''),
+          researchFocus: String(uData.researchFocus || serverMember.researchFocus || ''),
+          firstRegisteredAt: toIsoString(uData.createdAt || serverMember.firstRegisteredAt),
         },
-        entitlements: {
-          effectiveTier: 'free',
-          isAdmin: adminMode,
-          enforcePlanLimits: ops.membershipPolicy.enforcePlanLimits,
-          storageLimitMb: 250,
-          maxTrees: 10,
-          maxFamilySeats: 10,
-          canUseExpandedTreeTools: true,
-          canUseAdvancedSearch: true,
-          canUseAdvancedMatching: true,
-          canUseExtraStorage: true,
-          canUseAdditionalResearchTools: true,
-          canInviteFamilyGroup: true,
-        },
-        policy: ops.membershipPolicy,
-        plans: plansResp.plans,
-        invoices: [],
-        familyGroup: fgInfo,
-        activity: [],
-        paymentProvider: plansResp.paymentProvider,
+        familyGroup: fgInfo ?? serverData.familyGroup ?? null,
       } as unknown as T;
     }
 
     if (path === '/api/membership/profile' && (method === 'PATCH' || method === 'POST')) {
+      const displayName = safeStr(String(body.displayName || 'Member'), 120);
+      const bio = safeStr(String(body.bio || ''), 500);
+      const researchFocus = safeStr(String(body.researchFocus || ''), 160);
       await setDoc(
         userRef,
         {
           uid: user.uid,
           email: user.email || '',
-          displayName: safeStr(String(body.displayName || 'Member'), 100),
-          bio: safeStr(String(body.bio || ''), 600),
-          researchFocus: safeStr(String(body.researchFocus || ''), 300),
+          displayName,
+          bio,
+          researchFocus,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
+      const serverRes = await fetch('/api/membership/profile', {
+        method: 'PATCH',
+        headers: await getBearerHeaders(true),
+        body: JSON.stringify({ displayName, bio, researchFocus }),
+      });
+      if (serverRes.ok) {
+        return (await serverRes.json()) as T;
+      }
       return { ok: true } as unknown as T;
     }
 
     if (path === '/api/membership/family-group' && method === 'POST') {
       const gid = `fg_${user.uid.slice(0, 16)}`;
-      await setDoc(
-        doc(db, 'familyGroups', gid),
-        {
-          id: gid,
-          ownerUid: user.uid,
-          groupName: safeStr(String(body.groupName || 'Family Research Circle'), 120),
-          description: safeStr(String(body.description || ''), 400),
-          memberUids: [user.uid],
-          members: [],
-          updatedAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      const gRef = doc(db, 'familyGroups', gid);
+      const snap = await getDoc(gRef);
+      const existingData = (snap.exists() ? snap.data() : {}) as Record<string, unknown>;
+      const inviteCode = String(existingData.inviteCode || makeId('INV').toUpperCase().slice(0, 12));
+      const payload = {
+        id: gid,
+        ownerUid: user.uid,
+        groupName: safeStr(String(body.groupName || 'Family Research Circle'), 120),
+        description: safeStr(String(body.description || ''), 500),
+        inviteCode,
+        maxSeats: Number(existingData.maxSeats || 10),
+        memberUids: Array.isArray(existingData.memberUids) ? existingData.memberUids : [user.uid],
+        invitedEmails: Array.isArray(existingData.invitedEmails) ? existingData.invitedEmails : [],
+        updatedAt: serverTimestamp(),
+        ...(snap.exists() ? {} : { createdAt: serverTimestamp() }),
+      };
+      await setDoc(gRef, payload, { merge: true });
       return { ok: true } as unknown as T;
     }
 
@@ -3332,99 +3343,44 @@ export async function handleFirestoreApiRequest<T>(url: string, init: RequestIni
       const gid = `fg_${user.uid.slice(0, 16)}`;
       const gRef = doc(db, 'familyGroups', gid);
       const snap = await getDoc(gRef);
-      const existing = snap.exists() && Array.isArray(snap.data()?.members) ? snap.data()?.members : [];
-      const invite = {
-        id: makeId('inv'),
-        memberUid: null,
-        invitedEmail: safeStr(String(body.email || ''), 140),
-        role: body.role === 'editor' ? 'editor' : 'viewer',
-        inviteCode: makeId('INV').toUpperCase().slice(0, 10),
-        status: 'pending',
-        joinedAt: null,
-        createdAt: new Date().toISOString(),
-      };
+      const existingData = (snap.exists() ? snap.data() : {}) as Record<string, unknown>;
+      const existingEmails = Array.isArray(existingData.invitedEmails)
+        ? (existingData.invitedEmails as string[])
+        : [];
+      const invitedEmail = safeStr(String(body.email || ''), 140);
+      const inviteCode = String(existingData.inviteCode || makeId('INV').toUpperCase().slice(0, 12));
+      const nextEmails = invitedEmail && !existingEmails.includes(invitedEmail)
+        ? [...existingEmails, invitedEmail].slice(0, 50)
+        : existingEmails;
       await setDoc(
         gRef,
         {
           id: gid,
           ownerUid: user.uid,
-          groupName: snap.data()?.groupName || 'Family Research Circle',
-          description: snap.data()?.description || '',
-          memberUids: Array.isArray(snap.data()?.memberUids) ? snap.data()?.memberUids : [user.uid],
-          members: [...existing, invite],
+          groupName: String(existingData.groupName || 'Family Research Circle'),
+          description: String(existingData.description || ''),
+          inviteCode,
+          maxSeats: Number(existingData.maxSeats || 10),
+          memberUids: Array.isArray(existingData.memberUids) ? existingData.memberUids : [user.uid],
+          invitedEmails: nextEmails,
           updatedAt: serverTimestamp(),
+          ...(snap.exists() ? {} : { createdAt: serverTimestamp() }),
         },
         { merge: true }
       );
-      return { ok: true, invite } as unknown as T;
-    }
-
-    if ((path === '/api/admin/business/overview' || path === '/api/membership/admin/overview') && method === 'GET') {
-      if (!adminMode) throw new Error('Administrator privileges required.');
       return {
-        dbConfigured: true,
-        schemaReady: true,
-        paypal: plansResp.paymentProvider,
-        policy: ops.membershipPolicy,
-        plans: plansResp.plans,
-        metrics: {
-          totalRegisteredMembers: 1,
-          activeMemberships: 1,
-          activePaidMemberships: 0,
-          newRegistrations7d: 0,
-          newRegistrations30d: 1,
-          canceledMemberships: 0,
-          pastDueMemberships: 0,
-          tierBreakdown: { free: 1, premium: 0, family: 0, admin: 1 },
-          statusBreakdown: { free: 1, active: 0, trialing: 0, past_due: 0, canceled: 0 },
-          revenue: {
-            connected: Boolean(plansResp.paymentProvider?.configured),
-            currency: 'usd',
-            totalCollectedCents: 0,
-            monthlyRecurringRevenueCents: 0,
-            paidInvoicesCount: 0,
-            note: 'Hosted on Firebase Firestore with open free-tier access.',
-          },
+        ok: true,
+        invite: {
+          id: makeId('inv'),
+          memberUid: null,
+          invitedEmail,
+          role: body.role === 'editor' ? 'editor' : 'viewer',
+          inviteCode,
+          status: 'pending',
+          joinedAt: null,
+          createdAt: new Date().toISOString(),
         },
-        members: [
-          {
-            firebaseUid: user.uid,
-            email: user.email || '',
-            displayName: user.displayName || 'Administrator',
-            bio: '',
-            researchFocus: '',
-            role: 'admin',
-            planTier: 'free',
-            membershipStatus: 'free',
-            billingInterval: 'none',
-            paypalPayerId: null,
-            paypalSubscriptionId: null,
-            currentPeriodStart: null,
-            currentPeriodEnd: null,
-            cancelAtPeriodEnd: false,
-            canceledAt: null,
-            manualOverrideReason: null,
-            storageUsedBytes: 0,
-            firstRegisteredAt: new Date().toISOString(),
-            lastSeenAt: new Date().toISOString(),
-          },
-        ],
-        recentInvoices: [],
-        recentActivity: [],
       } as unknown as T;
-    }
-
-    if (path === '/api/admin/business/policy' && method === 'PATCH') {
-      if (!adminMode) throw new Error('Administrator privileges required.');
-      ops.membershipPolicy = {
-        ...ops.membershipPolicy,
-        enforcePlanLimits: Boolean(body.enforcePlanLimits),
-        allowFamilyInvitesWithoutGate: Boolean(body.allowFamilyInvitesWithoutGate ?? true),
-        updatedByEmail: user.email || ARCHIVE_ADMIN_EMAIL,
-        updatedAt: new Date().toISOString(),
-      };
-      saveOpsState(ops);
-      return { ok: true } as unknown as T;
     }
 
     return { ok: true } as unknown as T;

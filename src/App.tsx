@@ -607,9 +607,14 @@ function AppShell() {
             const params = new URLSearchParams(window.location.search);
             const checkoutStatus = params.get('membership_checkout');
             const paypalSubscriptionId = params.get('subscription_id');
-            if (checkoutStatus === 'success' && paypalSubscriptionId) {
+            const paypalOrderId = params.get('token') || params.get('order_id');
+            if (checkoutStatus === 'success' && (paypalSubscriptionId || paypalOrderId)) {
               try {
-                const verified = await verifyPayPalCheckoutSession(paypalSubscriptionId);
+                const verified = await verifyPayPalCheckoutSession(
+                  paypalSubscriptionId
+                    ? { subscriptionId: paypalSubscriptionId }
+                    : { orderId: paypalOrderId || undefined }
+                );
                 if (active) {
                   setToast({
                     message: `PayPal membership updated: ${formatTierLabel(verified.planTier)}`,
@@ -623,7 +628,7 @@ function AppShell() {
                     message:
                       verifyErr instanceof Error
                         ? verifyErr.message
-                        : 'Unable to verify PayPal subscription yet.',
+                        : 'Unable to verify PayPal payment yet.',
                     showUndo: false,
                   });
                   setMembershipPortalTab('billing');
@@ -631,8 +636,10 @@ function AppShell() {
               }
               params.delete('membership_checkout');
               params.delete('subscription_id');
+              params.delete('order_id');
               params.delete('ba_token');
               params.delete('token');
+              params.delete('PayerID');
               const cleanQs = params.toString();
               window.history.replaceState(
                 null,
