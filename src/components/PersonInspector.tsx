@@ -44,6 +44,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeReadJson, SEARCH_CATEGORIES, type DeepSearchPreset, type SearchCategory } from '../lib/deepSearch';
 import {
   apiFetchJson,
+  getAuthHeaders,
   moduleLabel,
   type HistoricalDbStatus,
   type ProfileMatchItem,
@@ -1490,7 +1491,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
 
       const res = await fetch('/api/records/search', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(true),
         body: JSON.stringify({
           firstName: overrideQuery ? '' : person.firstName,
           lastName: overrideQuery ? '' : person.lastName,

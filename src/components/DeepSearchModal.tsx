@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { collection, doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { getAuthHeaders } from '../lib/historicalDbClient';
 import {
   getCategoryLabel,
   isSafeHttpUrl,
@@ -122,7 +123,7 @@ export const DeepSearchModal: React.FC<DeepSearchModalProps> = ({
       try {
         const res = await fetch('/api/records/search', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getAuthHeaders(true),
           body: JSON.stringify({
             firstName: override?.query ? '' : firstName,
             lastName: override?.query ? '' : lastName,

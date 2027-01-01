@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeReadJson } from '../lib/deepSearch';
+import { getAuthHeaders } from '../lib/historicalDbClient';
 import {
   MAX_LENGTHS,
   type AudioMemory,
@@ -233,7 +234,7 @@ export const PersonAudioTab: React.FC<PersonAudioTabProps> = ({
     try {
       const res = await fetch('/api/ai/transcribe-audio', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(true),
         body: JSON.stringify({
           audioBase64: memory.audioData,
           mimeType: memory.mimeType,

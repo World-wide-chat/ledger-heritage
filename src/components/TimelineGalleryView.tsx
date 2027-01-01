@@ -83,6 +83,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { compressImageFile } from '../lib/imageUtils';
+import { getAuthHeaders } from '../lib/historicalDbClient';
 import {
   MAX_LENGTHS,
   type ArchiveSearchLog,
@@ -577,7 +578,7 @@ export const TimelineGalleryView: React.FC<TimelineGalleryViewProps> = ({
 
       const res = await fetch('/api/ai/draft-story', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(true),
         body: JSON.stringify({
           title: storyTitle || 'Family Milestone',
           year: storyYear,

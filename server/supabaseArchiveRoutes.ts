@@ -222,7 +222,7 @@ interface VerifiedUser {
 
 import dotenv from 'dotenv';
 
-function getSupabaseConfig(): { url: string; serviceKey: string } | null {
+export function getSupabaseConfig(): { url: string; serviceKey: string } | null {
   try {
     dotenv.config({ override: true });
   } catch {}
@@ -230,8 +230,6 @@ function getSupabaseConfig(): { url: string; serviceKey: string } | null {
   const serviceKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_PUBLISHABLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
     ''
   ).trim();
 
@@ -248,14 +246,15 @@ function getSupabaseConfig(): { url: string; serviceKey: string } | null {
     } catch {}
   }
 
-  if (!url || (!serviceKey && !process.env.DATABASE_URL)) return null;
+  if (!url || !serviceKey) return null;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(isLocal && parsed.protocol === 'http:')) return null;
   } catch {
     return null;
   }
-  return { url, serviceKey: serviceKey || process.env.SUPABASE_PUBLISHABLE_KEY || 'public' };
+  return { url, serviceKey };
 }
 
 function getSupabaseClient(): SupabaseClient | null {
@@ -336,7 +335,7 @@ function extractBearerToken(req: Request): string | null {
   return token.length > 20 ? token : null;
 }
 
-async function verifyFirebaseUser(req: Request): Promise<VerifiedUser | null> {
+export async function verifyFirebaseUser(req: Request): Promise<VerifiedUser | null> {
   const token = extractBearerToken(req);
   if (!token) return null;
   const projectId = firebaseConfig.projectId;

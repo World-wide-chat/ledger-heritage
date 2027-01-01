@@ -110,6 +110,15 @@ export interface SafeMediaInfo {
   isPdf: boolean;
 }
 
+const SAFE_INLINE_MIME_TYPES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'application/pdf',
+  'image/webp',
+  'image/gif',
+  'image/tiff',
+]);
+
 /**
  * Verifies file content using actual magic bytes rather than trusting browser MIME headers or file extensions.
  * Blocks executable payloads, HTML, and SVG XML (which can embed scripts).
@@ -931,8 +940,8 @@ export function registerMediaArchiveRoutes(app: Express, deps: MediaArchiveDeps)
       const media = mediaRes.data as Record<string, unknown>;
       const redacted = redactLivingRecord(rec as unknown as RecordCandidateRow, admin);
 
-      if (!admin && (!rec.is_public || rec.is_private || redacted.is_living)) {
-        return res.status(403).json({ error: 'Access denied for private or living-individual material.' });
+      if (!admin && (!rec.is_public || rec.is_private || redacted.is_living || media.rights_confirmed !== true)) {
+        return res.status(403).json({ error: 'Access denied for private, living-individual, or rights-unconfirmed material.' });
       }
 
       if (!admin && rec.collection_id) {
@@ -1016,8 +1025,8 @@ export function registerMediaArchiveRoutes(app: Express, deps: MediaArchiveDeps)
       const media = mediaRes.data as Record<string, unknown>;
       const redacted = redactLivingRecord(rec as unknown as RecordCandidateRow, admin);
 
-      if (!admin && (!rec.is_public || rec.is_private || redacted.is_living)) {
-        return res.status(403).json({ error: 'Access denied for private or living-individual material.' });
+      if (!admin && (!rec.is_public || rec.is_private || redacted.is_living || media.rights_confirmed !== true)) {
+        return res.status(403).json({ error: 'Access denied for private, living-individual, or rights-unconfirmed material.' });
       }
 
       if (!admin && rec.collection_id) {
@@ -1051,18 +1060,21 @@ export function registerMediaArchiveRoutes(app: Express, deps: MediaArchiveDeps)
 
       const arrBuf = await downloaded.data.arrayBuffer();
       const buf = Buffer.from(arrBuf);
-      const mimeType = typeof media.mime_type === 'string' ? media.mime_type : 'application/octet-stream';
+      const rawMime = typeof media.mime_type === 'string' ? media.mime_type.toLowerCase().trim() : '';
+      const isSafeInline = SAFE_INLINE_MIME_TYPES.has(rawMime);
+      const effectiveMime = isSafeInline ? rawMime : 'application/octet-stream';
       const origName = sanitizeStorageFilename(
         typeof media.original_filename === 'string' ? media.original_filename : 'archival-document',
         'bin'
-      );
+      ).replace(/["\r\n]/g, '_');
+      const disposition = wantsDownload || !isSafeInline ? 'attachment' : 'inline';
 
-      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Type', effectiveMime);
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.setHeader(
         'Content-Disposition',
-        `${wantsDownload ? 'attachment' : 'inline'}; filename="${origName}"`
+        `${disposition}; filename="${origName}"`
       );
       return res.send(buf);
     } catch (err) {
@@ -1081,7 +1093,7 @@ export function registerMediaArchiveRoutes(app: Express, deps: MediaArchiveDeps)
     const recordId = req.params.id;
     const { data: existingRec } = await supabase
       .from('historical_records')
-      .select('id, collection_id')
+      .select('id, collection_id, is_living, is_private, is_public')
       .eq('id', recordId)
       .maybeSingle();
     if (!existingRec) {
@@ -1159,6 +1171,15 @@ export function registerMediaArchiveRoutes(app: Express, deps: MediaArchiveDeps)
     if (typeof req.body?.isLiving === 'boolean') recPatch.is_living = req.body.isLiving;
     if (typeof req.body?.isPrivate === 'boolean') recPatch.is_private = req.body.isPrivate;
     if (typeof req.body?.isPublic === 'boolean') recPatch.is_public = req.body.isPublic;
+    // Enforce living-person and privacy invariants so living/private records can never be marked public
+    const effectiveLiving =
+      typeof recPatch.is_living === 'boolean' ? recPatch.is_living : Boolean(existingRec.is_living);
+    const effectivePrivate =
+      typeof recPatch.is_private === 'boolean' ? recPatch.is_private : Boolean(existingRec.is_private);
+    if (effectiveLiving || effectivePrivate) {
+      recPatch.is_private = true;
+      recPatch.is_public = false;
+    }
 
     const newColId = req.body?.collectionId === '' ? null : deps.isUuid(req.body?.collectionId) ? req.body.collectionId : undefined;
     if (newColId !== undefined) recPatch.collection_id = newColId;

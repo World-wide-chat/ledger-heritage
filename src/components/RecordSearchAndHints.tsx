@@ -29,6 +29,7 @@ import {
   type SearchCategory,
 } from '../lib/deepSearch';
 import { getLocalWorkspacePart, updateArchiveFormLocal } from '../lib/workspaceState';
+import { getAuthHeaders } from '../lib/historicalDbClient';
 import {
   MAX_LENGTHS,
   type BurialRecord,
@@ -200,7 +201,7 @@ export const RecordSearchAndHints: React.FC<RecordSearchAndHintsProps> = ({
       try {
         const res = await fetch('/api/records/search', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await getAuthHeaders(true),
           body: JSON.stringify({
             firstName: queryText ? '' : firstName,
             lastName: queryText ? '' : lastName,

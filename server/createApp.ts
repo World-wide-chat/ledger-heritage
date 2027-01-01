@@ -22,7 +22,7 @@ import {
   type FamilySearchUserSummary,
 } from './oauthHelpers.ts';
 import { registerFamilySearchDiscoveryRoutes } from './familySearchDiscoveryRoutes.ts';
-import { registerSupabaseArchiveRoutes } from './supabaseArchiveRoutes.ts';
+import { registerSupabaseArchiveRoutes, verifyFirebaseUser } from './supabaseArchiveRoutes.ts';
 import { createApiLatencyTracker } from './databaseExpansionRoutes.ts';
 
 function getAi(): GoogleGenAI {
@@ -540,6 +540,10 @@ export function createApp(options: { workerMode?: boolean } = {}) {
     if (req.path.startsWith('/api/public/')) {
       if (!checkRateLimit(`pub:${ip}`, 120, 60_000)) {
         return res.status(429).json({ error: 'Too many requests. Please slow down and try again shortly.' });
+      }
+    } else if (req.path.startsWith('/api/ai/') || req.path === '/api/records/search') {
+      if (!checkRateLimit(`ai:${ip}`, 30, 60_000)) {
+        return res.status(429).json({ error: 'Too many search or AI requests in a short window. Please wait a minute and retry.' });
       }
     } else if (
       req.method === 'POST' &&
@@ -4600,6 +4604,10 @@ export function createApp(options: { workerMode?: boolean } = {}) {
 
   // Search internet for existing genealogical records using modern web APIs + Gemini Search Grounding (excluding familysearch.org)
   app.post('/api/records/search', async (req, res) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Sign in to search external historical records.' });
+    }
     const {
       firstName = '',
       lastName = '',
@@ -4880,6 +4888,10 @@ STRICT RULE: Exclude any record whose sourceUrl contains "familysearch.org". Onl
 
   // Dedicated Genealogy & DNA Interpretation AI Chat Assistant
   app.post('/api/ai/genealogy-chat', async (req, res) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Sign in to use the Genealogy & DNA Assistant.' });
+    }
     if (!process.env.GEMINI_API_KEY) {
       return res.status(500).json({
         error:
@@ -4984,6 +4996,10 @@ ${String(dnaContext).slice(0, 2500)}`;
 
   // Family Story Narrative Drafter (turns verified tree facts into editorial chronicle prose)
   app.post('/api/ai/draft-story', async (req, res) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Sign in to draft family stories.' });
+    }
     if (!process.env.GEMINI_API_KEY) {
       return res.status(500).json({
         error:
@@ -5062,6 +5078,10 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
 
   // Oral History Audio Transcription using gemini-3.5-transcribe on v1beta
   app.post('/api/ai/transcribe-audio', async (req, res) => {
+    const authUser = await verifyFirebaseUser(req);
+    if (!authUser) {
+      return res.status(401).json({ error: 'Sign in to transcribe oral history recordings.' });
+    }
     if (!process.env.GEMINI_API_KEY) {
       return res.status(500).json({
         error:
@@ -5139,11 +5159,18 @@ Keep the tone documentary, literary, and warm without inventing unverified relat
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Ensure Express body-parser / unexpected errors on /api/* return JSON
+  // Ensure Express body-parser / unexpected errors on /api/* return sanitized JSON
   app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (req.path.startsWith('/api')) {
-      const message = err instanceof Error ? err.message : 'Unexpected server error.';
-      return res.status(400).json({ error: message });
+      const typedErr = err as { status?: number; type?: string; message?: string } | null;
+      if (typedErr?.type === 'entity.too.large' || typedErr?.status === 413) {
+        return res.status(413).json({ error: 'Request payload is too large.' });
+      }
+      if (typedErr?.type === 'entity.parse.failed' || (err instanceof SyntaxError && typedErr?.status === 400)) {
+        return res.status(400).json({ error: 'Invalid JSON request body.' });
+      }
+      console.error('Unhandled API error on', req.method, req.path, typedErr?.type || typedErr?.status || 'Error');
+      return res.status(500).json({ error: 'Unexpected server error.' });
     }
     return next(err);
   });

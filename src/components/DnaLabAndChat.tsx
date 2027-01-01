@@ -30,6 +30,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeReadJson } from '../lib/deepSearch';
+import { getAuthHeaders } from '../lib/historicalDbClient';
 import { getLocalWorkspacePart, updateDnaLocal } from '../lib/workspaceState';
 import {
   computeDnaMatch,
@@ -473,7 +474,7 @@ export const DnaLabAndChat: React.FC<DnaLabAndChatProps> = ({
     try {
       const res = await fetch('/api/ai/genealogy-chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await getAuthHeaders(true),
         body: JSON.stringify({
           messages: nextMessages.map((m) => ({ role: m.role, text: m.text })),
           treeContext: treeSummary,
