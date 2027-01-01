@@ -56,6 +56,9 @@ interface Contribution {
   admin_notes?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
+  source_verified?: boolean | null;
+  source_verified_by?: string | null;
+  source_verified_at?: string | null;
   created_at: string;
 }
 
@@ -63,6 +66,38 @@ interface LeaderboardEntry {
   name: string;
   approvedCount: number;
   lastSubmitted: string;
+}
+
+interface ContributorActivityEntry {
+  contributorUserId: string;
+  contributorName: string;
+  total: number;
+  approved: number;
+  pending: number;
+  needsCorrection: number;
+  rejected: number;
+  lastSubmitted: string;
+}
+
+interface DuplicateCheckResult {
+  hasDuplicates: boolean;
+  queueMatches: Array<{
+    id: string;
+    fullName: string;
+    sourceTitle: string;
+    status: string;
+    contributorName: string;
+    createdAt: string;
+    reason: string;
+  }>;
+  publishedMatches: Array<{
+    id: string;
+    fullName: string;
+    sourceTitle: string;
+    eventYear?: number | null;
+    referenceCode?: string | null;
+  }>;
+  publishedWarning?: string | null;
 }
 
 interface MyContributorStats {
@@ -197,6 +232,10 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
     rejected: 0,
   });
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [contributorActivity, setContributorActivity] = useState<ContributorActivityEntry[]>([]);
+  const [dupResults, setDupResults] = useState<Record<string, DuplicateCheckResult>>({});
+  const [checkingDupId, setCheckingDupId] = useState<string | null>(null);
+  const [verifyingSourceId, setVerifyingSourceId] = useState<string | null>(null);
 
   // Shared source / licensing metadata
   const [moduleType, setModuleType] = useState<HistoricalModuleType>('ancestor');
@@ -272,12 +311,14 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
           admin: boolean;
           schemaMissing?: boolean;
           myStats?: MyContributorStats;
+          contributorActivity?: ContributorActivityEntry[];
         }>('/api/historical-db/contributions'),
         apiFetchJson<{ leaderboard: LeaderboardEntry[] }>('/api/historical-db/contributors/leaderboard'),
       ]);
       const rows = contribRes.contributions || [];
       setContributions(rows);
       setIsAdmin(Boolean(contribRes.admin));
+      setContributorActivity(contribRes.contributorActivity || []);
       if (contribRes.myStats) {
         setMyStats(contribRes.myStats);
       } else {
@@ -293,7 +334,7 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
       setLeaderboard(leaderRes.leaderboard || []);
       if (contribRes.schemaMissing) {
         setDbWarning(
-          'The community contributions table has not been initialized yet. Apply migration 007_community_contributions.sql in your PostgreSQL database.'
+          'The Supabase community contributions tables are not installed yet. Run 001_historical_records_schema.sql and 007_community_contributions.sql in the Supabase SQL Editor to enable submissions, reviews, and publishing.'
         );
       }
     } catch (err) {
@@ -600,6 +641,44 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
       setErrorMsg(err instanceof Error ? err.message : 'Failed to update review status.');
     } finally {
       setBusyReviewId(null);
+    }
+  };
+
+  const handleCheckDuplicates = async (id: string) => {
+    if (checkingDupId) return;
+    setCheckingDupId(id);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetchJson<DuplicateCheckResult>(
+        `/api/historical-db/contributions/${id}/duplicates`
+      );
+      setDupResults((prev) => ({ ...prev, [id]: res }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to check for duplicate records.');
+    } finally {
+      setCheckingDupId(null);
+    }
+  };
+
+  const handleVerifySource = async (id: string, verified: boolean) => {
+    if (verifyingSourceId) return;
+    setVerifyingSourceId(id);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await apiFetchJson<{ contribution: Contribution; message?: string }>(
+        `/api/historical-db/contributions/${id}/verify-source`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ verified }),
+        }
+      );
+      setContributions((prev) => prev.map((c) => (c.id === id ? { ...c, ...res.contribution } : c)));
+      setSuccessMsg(res.message || (verified ? 'Source citation verified.' : 'Source verification cleared.'));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update source verification.');
+    } finally {
+      setVerifyingSourceId(null);
     }
   };
 
@@ -1264,6 +1343,11 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {c.source_verified && (
+                              <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-teal-50 text-teal-800 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800">
+                                Source Verified
+                              </span>
+                            )}
                             {c.published_record_id && c.status === 'approved' && (
                               <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
                                 Published &amp; Searchable
@@ -1333,6 +1417,35 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
                           </p>
                         )}
 
+                        {isAdmin && dupResults[c.id] && (
+                          <div
+                            className={`text-xs p-2.5 rounded border space-y-1 ${
+                              dupResults[c.id].hasDuplicates
+                                ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/30 dark:border-amber-900/50 dark:text-amber-200'
+                                : 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-200'
+                            }`}
+                          >
+                            <p className="font-semibold">
+                              {dupResults[c.id].hasDuplicates
+                                ? `Potential duplicates detected (${dupResults[c.id].queueMatches.length} in queue, ${dupResults[c.id].publishedMatches.length} published).`
+                                : 'No duplicate records detected in queue or published database.'}
+                            </p>
+                            {dupResults[c.id].queueMatches.map((m) => (
+                              <p key={m.id} className="text-[11px]">
+                                Queue ({m.status}): {m.fullName} — {m.sourceTitle} ({m.reason})
+                              </p>
+                            ))}
+                            {dupResults[c.id].publishedMatches.map((m) => (
+                              <p key={m.id} className="text-[11px]">
+                                Published: {m.fullName} — {m.sourceTitle} {m.eventYear ? `(${m.eventYear})` : ''}
+                              </p>
+                            ))}
+                            {dupResults[c.id].publishedWarning && (
+                              <p className="text-[11px] opacity-85">{dupResults[c.id].publishedWarning}</p>
+                            )}
+                          </div>
+                        )}
+
                         <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
                           {canMemberEdit ? (
                             <button
@@ -1395,16 +1508,36 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
                                   </div>
                                 </div>
                               ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReviewingId(c.id);
-                                    setAdminNotes(c.admin_notes || '');
-                                  }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                                >
-                                  Review &amp; Moderate
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={checkingDupId === c.id}
+                                    onClick={() => void handleCheckDuplicates(c.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {checkingDupId === c.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                                    Check Duplicates
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={verifyingSourceId === c.id}
+                                    onClick={() => void handleVerifySource(c.id, !c.source_verified)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {verifyingSourceId === c.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                                    {c.source_verified ? 'Clear Citation Check' : 'Verify Citation'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReviewingId(c.id);
+                                      setAdminNotes(c.admin_notes || '');
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                                  >
+                                    Review &amp; Moderate
+                                  </button>
+                                </div>
                               )}
                             </div>
                           )}
@@ -1460,6 +1593,54 @@ export const CommunityContributionCenter: React.FC<CommunityContributionCenterPr
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {isAdmin && (
+                <div className="space-y-3 pt-2">
+                  <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-4 sm:p-5">
+                    <h4 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                      Contributor Activity (Admin View)
+                    </h4>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                      Complete submission breakdown across pending, correction-requested, approved, and rejected records.
+                    </p>
+                  </div>
+                  {contributorActivity.length === 0 ? (
+                    <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] p-6 text-center text-xs text-zinc-500">
+                      No contributor activity recorded yet.
+                    </div>
+                  ) : (
+                    <div className="border border-zinc-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-[#121821] overflow-x-auto">
+                      <table className="w-full text-xs text-left min-w-[540px]">
+                        <thead className="bg-zinc-50 dark:bg-zinc-900 text-zinc-500 border-b border-zinc-200 dark:border-zinc-800">
+                          <tr>
+                            <th className="px-4 py-3">Contributor</th>
+                            <th className="px-3 py-3">Total</th>
+                            <th className="px-3 py-3">Approved</th>
+                            <th className="px-3 py-3">Pending</th>
+                            <th className="px-3 py-3">Corrections</th>
+                            <th className="px-3 py-3">Rejected</th>
+                            <th className="px-4 py-3">Last Submission</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                          {contributorActivity.map((entry) => (
+                            <tr key={entry.contributorUserId} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-900/30">
+                              <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">{entry.contributorName}</td>
+                              <td className="px-3 py-3 font-semibold">{entry.total}</td>
+                              <td className="px-3 py-3 text-emerald-700 dark:text-emerald-400">{entry.approved}</td>
+                              <td className="px-3 py-3 text-blue-700 dark:text-blue-400">{entry.pending}</td>
+                              <td className="px-3 py-3 text-amber-700 dark:text-amber-400">{entry.needsCorrection}</td>
+                              <td className="px-3 py-3 text-red-700 dark:text-red-400">{entry.rejected}</td>
+                              <td className="px-4 py-3 text-zinc-500">{new Date(entry.lastSubmitted).toLocaleDateString()}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

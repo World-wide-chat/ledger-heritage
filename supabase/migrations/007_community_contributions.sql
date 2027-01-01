@@ -48,6 +48,9 @@ ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS dedupe_hash TEXT;
 ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS published_record_id UUID;
 ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS reviewed_by TEXT;
 ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS source_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS source_verified_by TEXT;
+ALTER TABLE historical_contributions ADD COLUMN IF NOT EXISTS source_verified_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_historical_contributions_status ON historical_contributions(status);
 CREATE INDEX IF NOT EXISTS idx_historical_contributions_user ON historical_contributions(contributor_user_id);

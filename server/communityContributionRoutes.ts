@@ -400,7 +400,45 @@ export function registerCommunityContributionRoutes(
       rejected: myRows.filter((r: any) => r.status === 'rejected').length,
     };
 
-    return res.json({ contributions: rows, admin, myStats });
+    const contributorActivity = admin
+      ? Object.values(
+          rows.reduce((acc: Record<string, {
+            contributorUserId: string;
+            contributorName: string;
+            total: number;
+            approved: number;
+            pending: number;
+            needsCorrection: number;
+            rejected: number;
+            lastSubmitted: string;
+          }>, r: any) => {
+            const uid = String(r.contributor_user_id || 'unknown');
+            if (!acc[uid]) {
+              acc[uid] = {
+                contributorUserId: uid,
+                contributorName: r.contributor_name || 'Member',
+                total: 0,
+                approved: 0,
+                pending: 0,
+                needsCorrection: 0,
+                rejected: 0,
+                lastSubmitted: r.created_at,
+              };
+            }
+            acc[uid].total += 1;
+            if (r.status === 'approved') acc[uid].approved += 1;
+            else if (r.status === 'pending') acc[uid].pending += 1;
+            else if (r.status === 'needs_correction') acc[uid].needsCorrection += 1;
+            else if (r.status === 'rejected') acc[uid].rejected += 1;
+            if (r.created_at && r.created_at > acc[uid].lastSubmitted) {
+              acc[uid].lastSubmitted = r.created_at;
+            }
+            return acc;
+          }, {})
+        ).sort((a, b) => b.total - a.total)
+      : undefined;
+
+    return res.json({ contributions: rows, admin, myStats, contributorActivity });
   });
 
   // 2. Submit a single historical record, document, or transcription
@@ -876,6 +914,149 @@ export function registerCommunityContributionRoutes(
     });
 
     return res.json({ contribution: updated, publishedRecordId });
+  });
+
+  // 4b. Admin live duplicate check across queue and published historical_records
+  app.get('/api/historical-db/contributions/:id/duplicates', async (req: Request, res: Response) => {
+    const ctx = await requireAdmin(req, res);
+    if (!ctx) return;
+    const { supabase } = ctx;
+    const contributionId = req.params.id;
+
+    const { data: target, error: targetErr } = await supabase
+      .from('historical_contributions')
+      .select('id, full_name, source_title, module_type, birth_date, event_date, original_location, source_url, dedupe_hash')
+      .eq('id', contributionId)
+      .maybeSingle();
+
+    if (targetErr || !target) {
+      return res.status(404).json({ error: 'Contribution not found.' });
+    }
+
+    const dedupeHash =
+      target.dedupe_hash ||
+      buildContributionDedupeHash({
+        moduleType: target.module_type,
+        fullName: target.full_name,
+        birthDate: target.birth_date,
+        eventDate: target.event_date,
+        originalLocation: target.original_location,
+        sourceTitle: target.source_title,
+        sourceUrl: target.source_url,
+      });
+
+    const normalizedTargetName = normalizeText(target.full_name);
+    const [queueByHash, queueByName, publishedByHash, publishedByName] = await Promise.all([
+      supabase
+        .from('historical_contributions')
+        .select('id, full_name, source_title, status, contributor_name, created_at')
+        .neq('id', contributionId)
+        .eq('dedupe_hash', dedupeHash)
+        .limit(10),
+      supabase
+        .from('historical_contributions')
+        .select('id, full_name, source_title, status, contributor_name, created_at')
+        .neq('id', contributionId)
+        .ilike('full_name', target.full_name)
+        .limit(10),
+      supabase
+        .from('historical_records')
+        .select('id, full_name, source_title, event_year, reference_code')
+        .eq('dedupe_hash', dedupeHash)
+        .limit(10),
+      normalizedTargetName
+        ? supabase
+            .from('historical_records')
+            .select('id, full_name, source_title, event_year, reference_code')
+            .eq('normalized_name', normalizedTargetName)
+            .limit(10)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    const seenQueueIds = new Set<string>();
+    const queueMatches = [...(queueByHash.data || []), ...(queueByName.data || [])]
+      .filter((row: any) => {
+        if (!row?.id || seenQueueIds.has(row.id)) return false;
+        seenQueueIds.add(row.id);
+        return true;
+      })
+      .map((row: any) => ({
+        id: row.id,
+        fullName: row.full_name,
+        sourceTitle: row.source_title,
+        status: row.status,
+        contributorName: row.contributor_name,
+        createdAt: row.created_at,
+        reason: queueByHash.data?.some((h: any) => h.id === row.id) ? 'Exact hash match' : 'Same full name',
+      }));
+
+    const publishedError = publishedByHash.error || publishedByName.error;
+    const publishedWarning = publishedError
+      ? 'Published historical_records table is not available yet (run migration 001_historical_records_schema.sql).'
+      : null;
+
+    const seenPublishedIds = new Set<string>();
+    const publishedMatches = [...(publishedByHash.data || []), ...(publishedByName.data || [])]
+      .filter((rec: any) => {
+        if (!rec?.id || seenPublishedIds.has(rec.id)) return false;
+        seenPublishedIds.add(rec.id);
+        return true;
+      })
+      .map((rec: any) => ({
+        id: rec.id,
+        fullName: rec.full_name,
+        sourceTitle: rec.source_title,
+        eventYear: rec.event_year,
+        referenceCode: rec.reference_code,
+      }));
+
+    return res.json({
+      hasDuplicates: queueMatches.length > 0 || publishedMatches.length > 0,
+      queueMatches,
+      publishedMatches,
+      publishedWarning,
+    });
+  });
+
+  // 4c. Admin source citation verification toggle
+  app.patch('/api/historical-db/contributions/:id/verify-source', async (req: Request, res: Response) => {
+    const ctx = await requireAdmin(req, res);
+    if (!ctx) return;
+    const { supabase, user } = ctx;
+    const contributionId = req.params.id;
+    const verified = req.body?.verified === true;
+    const now = new Date().toISOString();
+
+    const { data: updated, error } = await supabase
+      .from('historical_contributions')
+      .update({
+        source_verified: verified,
+        source_verified_by: verified ? cleanStr(user.email || user.uid, 120) : null,
+        source_verified_at: verified ? now : null,
+        updated_at: now,
+      })
+      .eq('id', contributionId)
+      .select('*')
+      .maybeSingle();
+
+    if (error) {
+      return res.status(500).json({
+        error:
+          'Could not save source verification status. Re-run migration 007_community_contributions.sql to add the source_verified columns.',
+      });
+    }
+    if (!updated) {
+      return res.status(404).json({ error: 'Contribution not found.' });
+    }
+
+    await writeAuditLog(supabase, user, 'verify_contribution_source', 'historical_contributions', contributionId, {
+      verified,
+    });
+
+    return res.json({
+      contribution: updated,
+      message: verified ? 'Source citation marked as verified.' : 'Source verification cleared.',
+    });
   });
 
   // 5. Contributor Leaderboard / Credits (approved public credits only — no private tree data)
