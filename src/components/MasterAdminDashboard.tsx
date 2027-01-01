@@ -1976,88 +1976,235 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
 
       {/* 9. BACKUP & RESTORE TAB */}
       {tab === 'backup' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
-            <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-400">
-              <Download className="w-5 h-5" />
-              <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
-                Export Full Database Backup
-              </h3>
+        <div className="space-y-4">
+          {/* Database Connection & Schema Health */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-emerald-800 dark:text-emerald-400 shrink-0" />
+                <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
+                  Database Connection &amp; Schema Health
+                </h3>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-medium rounded-full border ${
+                  !dashboard
+                    ? 'bg-zinc-100 text-zinc-700 border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
+                    : (m?.missingTables?.length || 0) > 0
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900/50'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/50'
+                }`}
+              >
+                {!dashboard
+                  ? 'Not Loaded'
+                  : (m?.missingTables?.length || 0) > 0
+                    ? `Connected · ${m?.missingTables?.length} table(s) missing`
+                    : 'Connected · Monitored tables present'}
+              </span>
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Downloads a structured JSON snapshot containing repositories, collections, historical records, source citations, import jobs, source connector metadata (no API keys), duplicate queue items, and contribution metadata.
-            </p>
-            <button
-              type="button"
-              disabled={downloadingBackup}
-              onClick={() => void handleDownloadBackup()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
-            >
-              {downloadingBackup ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              Download JSON Backup
-            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18202c]">
+                <p className="text-[11px] text-zinc-500">Last Verified Backup</p>
+                <p className="mt-0.5 font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">
+                  {m?.lastSuccessfulBackup ? formatDate(m.lastSuccessfulBackup) : 'No verified backup logged'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18202c]">
+                <p className="text-[11px] text-zinc-500">Tracked Media Storage</p>
+                <p className="mt-0.5 font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">
+                  {m ? `${formatBytes(m.totalStorageBytes)} (${m.importedDocuments} file(s))` : '—'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50/70 dark:bg-[#18202c]">
+                <p className="text-[11px] text-zinc-500">Failed Imports / Jobs</p>
+                <p className="mt-0.5 font-medium text-zinc-900 dark:text-zinc-100 tabular-nums">
+                  {m ? `${m.failedImports} failed · ${m.activeImports} active` : '—'}
+                </p>
+              </div>
+            </div>
+
+            {(m?.missingTables?.length || 0) > 0 && (
+              <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                <p className="font-medium flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  Missing Supabase table(s) in schema cache:
+                </p>
+                <p className="font-mono text-[11px] break-words">
+                  {m?.missingTables?.join(', ')}
+                </p>
+              </div>
+            )}
           </div>
 
-          <div className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
-            <div className="flex items-center gap-2 text-zinc-800 dark:text-zinc-200">
-              <Upload className="w-5 h-5" />
-              <h3 className="text-base font-serif font-medium">Restore From JSON Backup</h3>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
+              <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-400">
+                <Download className="w-5 h-5" />
+                <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
+                  Export Full Database Backup
+                </h3>
+              </div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                Downloads a structured JSON snapshot containing repositories, collections, historical records, source citations, import jobs, source connector metadata (no API keys), duplicate queue items, and contribution metadata.
+              </p>
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={() => void handleDownloadBackup()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
+              >
+                {downloadingBackup ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                Download JSON Backup
+              </button>
             </div>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400">
-              Performs a safe, non-destructive merge by record ID. Every backup is validated with a dry-run preview before writing any rows, and living-person privacy flags are re-applied automatically. Max upload: 1.9 MB.
-            </p>
-            <input
-              ref={restoreInputRef}
-              type="file"
-              accept="application/json,.json"
-              onChange={(e) => void handleRestoreFileChange(e)}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => restoreInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              <FileUp className="w-4 h-4" />
-              Select Backup File &amp; Validate
-            </button>
 
-            {restoreDryRunResult && restoreDryRunResult.valid && (
-              <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20 space-y-2 text-xs">
-                <p className="font-semibold text-emerald-900 dark:text-emerald-300">
-                  Validated: {restoreFilename}
-                </p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 tabular-nums">
-                  {Object.entries(restoreDryRunResult.counts || {}).map(([k, v]) => (
-                    <div key={k} className="bg-white dark:bg-[#121821] px-2 py-1 rounded border border-zinc-200 dark:border-zinc-800">
-                      <span className="text-zinc-500">{k}:</span> <strong>{v}</strong>
-                    </div>
-                  ))}
-                </div>
-                {(restoreDryRunResult.livingRecordsProtected || 0) > 0 && (
-                  <p className="text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                    {restoreDryRunResult.livingRecordsProtected} potentially living record(s) will be forced non-public during restore.
+            <div className="p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
+              <div className="flex items-center gap-2 text-zinc-800 dark:text-zinc-200">
+                <Upload className="w-5 h-5" />
+                <h3 className="text-base font-serif font-medium">Restore From JSON Backup</h3>
+              </div>
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                Performs a safe, non-destructive merge by record ID. Every backup is validated with a dry-run preview before writing any rows, and living-person privacy flags are re-applied automatically. Max upload: 1.9 MB.
+              </p>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handleRestoreFileChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => restoreInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 cursor-pointer"
+              >
+                <FileUp className="w-4 h-4" />
+                Select Backup File &amp; Validate
+              </button>
+
+              {restoreDryRunResult && restoreDryRunResult.valid && (
+                <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20 space-y-2 text-xs">
+                  <p className="font-semibold text-emerald-900 dark:text-emerald-300">
+                    Validated: {restoreFilename}
                   </p>
-                )}
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={restoring}
-                    onClick={() => void handleConfirmRestore()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
-                  >
-                    {restoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                    Confirm Non-Destructive Restore
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setRestoreSnapshot(null); setRestoreDryRunResult(null); setRestoreFilename(''); }}
-                    className="px-3 py-1.5 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 tabular-nums">
+                    {Object.entries(restoreDryRunResult.counts || {}).map(([k, v]) => (
+                      <div key={k} className="bg-white dark:bg-[#121821] px-2 py-1 rounded border border-zinc-200 dark:border-zinc-800">
+                        <span className="text-zinc-500">{k}:</span> <strong>{v}</strong>
+                      </div>
+                    ))}
+                  </div>
+                  {(restoreDryRunResult.livingRecordsProtected || 0) > 0 && (
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      {restoreDryRunResult.livingRecordsProtected} potentially living record(s) will be forced non-public during restore.
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={restoring}
+                      onClick={() => void handleConfirmRestore()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 disabled:opacity-50 cursor-pointer"
+                    >
+                      {restoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                      Confirm Non-Destructive Restore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setRestoreSnapshot(null); setRestoreDryRunResult(null); setRestoreFilename(''); }}
+                      className="px-3 py-1.5 text-xs rounded-lg border border-zinc-300 dark:border-zinc-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
+              )}
+            </div>
+          </div>
+
+          {/* Backup History Log */}
+          <div className="p-4 sm:p-5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-zinc-600 dark:text-zinc-400 shrink-0" />
+                <h3 className="text-base font-serif font-medium text-zinc-900 dark:text-zinc-100">
+                  Backup &amp; Restore History
+                </h3>
+              </div>
+              <span className="text-[11px] text-zinc-500 tabular-nums">
+                {(dashboard?.backupHistory || []).length} recent entries
+              </span>
+            </div>
+
+            {m?.missingTables?.includes('backup_snapshots_log') ? (
+              <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200">
+                The <code className="font-mono">backup_snapshots_log</code> table is not yet installed in Supabase. Run migration <code className="font-mono">010_long_term_database_expansion.sql</code> in the Supabase SQL Editor to enable persistent backup and restore history logging.
+              </div>
+            ) : (dashboard?.backupHistory || []).length === 0 ? (
+              <p className="text-xs text-zinc-500 py-4 text-center">
+                No verified backups or dry-runs logged yet. Run migration <code className="font-mono">010_long_term_database_expansion.sql</code> if not yet applied, then export a backup or run a restore dry-run.
+              </p>
+            ) : (
+              <div className="overflow-x-auto -mx-4 sm:mx-0">
+                <table className="w-full min-w-[640px] text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+                      <th className="py-2 px-3 font-medium">Operation</th>
+                      <th className="py-2 px-3 font-medium text-right">Records</th>
+                      <th className="py-2 px-3 font-medium text-right">Collections</th>
+                      <th className="py-2 px-3 font-medium text-right">Size</th>
+                      <th className="py-2 px-3 font-medium">Verified</th>
+                      <th className="py-2 px-3 font-medium">Performed By</th>
+                      <th className="py-2 px-3 font-medium">Timestamp</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+                    {(dashboard?.backupHistory || []).map((entry, idx) => {
+                      const op = String(entry.operation || 'unknown').replace(/_/g, ' ');
+                      const verified = Boolean(entry.verified);
+                      const recCount = Number(entry.record_count ?? 0);
+                      const colCount = Number(entry.collection_count ?? 0);
+                      const sizeBytes = Number(entry.size_bytes ?? 0);
+                      const performedBy = entry.performed_by ? String(entry.performed_by) : '—';
+                      const createdAt = entry.created_at ? String(entry.created_at) : null;
+                      return (
+                        <tr key={String(entry.id || idx)} className="hover:bg-zinc-50/60 dark:hover:bg-[#18202c]">
+                          <td className="py-2 px-3 font-medium capitalize text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                            {op}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {Number.isFinite(recCount) ? recCount.toLocaleString() : '0'}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                            {Number.isFinite(colCount) ? colCount.toLocaleString() : '0'}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+                            {Number.isFinite(sizeBytes) && sizeBytes > 0 ? formatBytes(sizeBytes) : '—'}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-full border ${
+                                verified
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900/50'
+                                  : 'bg-red-50 text-red-800 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900/50'
+                              }`}
+                            >
+                              {verified ? 'Verified' : 'Unverified'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400 max-w-[180px] truncate" title={performedBy}>
+                            {performedBy}
+                          </td>
+                          <td className="py-2 px-3 text-zinc-500 whitespace-nowrap tabular-nums">
+                            {createdAt ? formatDate(createdAt) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

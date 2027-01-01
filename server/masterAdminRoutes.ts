@@ -366,9 +366,14 @@ export function registerMasterAdminRoutes(app: Express, deps: MasterAdminRouteDe
       const backupHistory = (!backupLogsRes.error && Array.isArray(backupLogsRes.data) ? backupLogsRes.data : []) as Array<
         Record<string, unknown>
       >;
-      const lastSuccessfulBackupEntry = backupHistory.find(
-        (b) => b.verified !== false && String(b.operation || '').includes('backup')
-      ) || backupHistory.find((b) => b.verified !== false) || null;
+      const lastSuccessfulBackupEntry =
+        backupHistory.find(
+          (b) => b.verified === true && String(b.operation || '') === 'export'
+        ) ||
+        backupHistory.find(
+          (b) => b.verified === true && ['restore_executed', 'integrity_check'].includes(String(b.operation || ''))
+        ) ||
+        null;
       const lastSuccessfulBackup = lastSuccessfulBackupEntry?.created_at
         ? String(lastSuccessfulBackupEntry.created_at)
         : null;
