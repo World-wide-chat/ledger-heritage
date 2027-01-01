@@ -2132,7 +2132,7 @@ export const MasterAdminDashboard: React.FC<MasterAdminDashboardProps> = ({
               </div>
             ) : (dashboard?.backupHistory || []).length === 0 ? (
               <p className="text-xs text-zinc-500 py-4 text-center">
-                No verified backups or dry-runs logged yet. Run migration <code className="font-mono">010_long_term_database_expansion.sql</code> if not yet applied, then export a backup or run a restore dry-run.
+                No verified backups or dry-runs logged yet. Export a JSON backup or run a restore dry-run.
               </p>
             ) : (
               <div className="overflow-x-auto -mx-4 sm:mx-0">

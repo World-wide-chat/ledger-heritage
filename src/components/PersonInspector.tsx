@@ -267,25 +267,25 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
   const [busyHintKey, setBusyHintKey] = useState<string | null>(null);
   const [showDismissedHints, setShowDismissedHints] = useState(false);
 
-  // Connected Historical Records Database Discovery (Step 7)
-  const [supaMatching, setSupaMatching] = useState(false);
-  const [supaHasSearched, setSupaHasSearched] = useState(false);
-  const [supaMatches, setSupaMatches] = useState<ProfileMatchItem[]>([]);
-  const [supaMatchNote, setSupaMatchNote] = useState('');
-  const [supaDbWarning, setSupaDbWarning] = useState<string | null>(null);
-  const [supaSearchedSummary, setSupaSearchedSummary] = useState<string>('');
-  const [showDismissedSupa, setShowDismissedSupa] = useState(false);
-  const [localDismissedSupaIds, setLocalDismissedSupaIds] = useState<Set<string>>(() => new Set());
-  const [localSavedSupaIds, setLocalSavedSupaIds] = useState<Set<string>>(() => new Set());
-  const [localReviewSupaIds, setLocalReviewSupaIds] = useState<Set<string>>(() => new Set());
+  // Connected Historical Records Database Discovery
+  const [archiveMatching, setArchiveMatching] = useState(false);
+  const [archiveHasSearched, setArchiveHasSearched] = useState(false);
+  const [archiveMatches, setArchiveMatches] = useState<ProfileMatchItem[]>([]);
+  const [archiveMatchNote, setArchiveMatchNote] = useState('');
+  const [archiveDbWarning, setArchiveDbWarning] = useState<string | null>(null);
+  const [archiveSearchedSummary, setArchiveSearchedSummary] = useState<string>('');
+  const [showDismissedArchive, setShowDismissedArchive] = useState(false);
+  const [localDismissedArchiveIds, setLocalDismissedArchiveIds] = useState<Set<string>>(() => new Set());
+  const [localSavedArchiveIds, setLocalSavedArchiveIds] = useState<Set<string>>(() => new Set());
+  const [localReviewArchiveIds, setLocalReviewArchiveIds] = useState<Set<string>>(() => new Set());
 
-  const handleRunSupabasePersonMatch = async () => {
-    if (!person || supaMatching) return;
+  const handleRunArchivePersonMatch = async () => {
+    if (!person || archiveMatching) return;
     setActiveTab('hints');
     onTabChange?.('hints');
-    setSupaMatching(true);
-    setSupaHasSearched(true);
-    setSupaDbWarning(null);
+    setArchiveMatching(true);
+    setArchiveHasSearched(true);
+    setArchiveDbWarning(null);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
@@ -318,12 +318,12 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
       if (payloadProfile.otherRelationships.length > 0) {
         summaryParts.push(`${payloadProfile.otherRelationships.length} other relative${payloadProfile.otherRelationships.length === 1 ? '' : 's'}`);
       }
-      setSupaSearchedSummary(summaryParts.join(' · '));
+      setArchiveSearchedSummary(summaryParts.join(' · '));
 
       const uid = auth.currentUser?.uid;
       if (!uid) {
-        setSupaMatches([]);
-        setSupaDbWarning('Sign in to search the Heritage Ledger historical records archive.');
+        setArchiveMatches([]);
+        setArchiveDbWarning('Sign in to search the Heritage Ledger historical records archive.');
         return;
       }
 
@@ -334,8 +334,8 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
         spouseNames: payloadProfile.spouseNames,
       });
 
-      setSupaMatches(found);
-      setSupaMatchNote('Matched directly against Heritage Ledger records stored in Firebase Firestore.');
+      setArchiveMatches(found);
+      setArchiveMatchNote('Matched directly against Heritage Ledger records stored in Firebase Firestore.');
       if (found.length === 0) {
         setStatusMsg(
           'No matching historical records found for this person yet. Add records in Archives > Historical Records Database to match them automatically.'
@@ -347,18 +347,18 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to search connected historical records.';
-      setSupaMatches([]);
+      setArchiveMatches([]);
       if (/not configured|503/i.test(msg)) {
-        setSupaDbWarning(msg);
+        setArchiveDbWarning(msg);
       } else {
         setErrorMsg(msg);
       }
     } finally {
-      setSupaMatching(false);
+      setArchiveMatching(false);
     }
   };
 
-  const handleCiteSupabaseRecordToPerson = async (m: ProfileMatchItem) => {
+  const handleCiteArchiveRecordToPerson = async (m: ProfileMatchItem) => {
     if (!person || !canEdit || busyHintKey) return;
     const recordId = m.record.id;
     setBusyHintKey(`save:${recordId}`);
@@ -371,7 +371,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
         personId: person.id,
         match: m,
       });
-      setLocalSavedSupaIds((prev) => new Set(prev).add(recordId));
+      setLocalSavedArchiveIds((prev) => new Set(prev).add(recordId));
       onLogActivity?.('citation_saved', `Saved historical record "${m.record.source_title || m.record.full_name}" as a citation for ${person.firstName} ${person.lastName}.`, person.id);
       setStatusMsg('Historical record saved to Sources. Your family tree profile was not automatically changed.');
     } catch {
@@ -381,11 +381,11 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
     }
   };
 
-  const handleDismissSupabaseMatch = async (m: ProfileMatchItem) => {
+  const handleDismissArchiveMatch = async (m: ProfileMatchItem) => {
     if (!person || busyHintKey) return;
     const recordId = m.record.id;
     if (!canEdit) {
-      setLocalDismissedSupaIds((prev) => new Set(prev).add(recordId));
+      setLocalDismissedArchiveIds((prev) => new Set(prev).add(recordId));
       setStatusMsg('Match hidden for this session.');
       return;
     }
@@ -400,7 +400,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
         match: m,
         existingHints: hints,
       });
-      setLocalDismissedSupaIds((prev) => new Set(prev).add(recordId));
+      setLocalDismissedArchiveIds((prev) => new Set(prev).add(recordId));
       setStatusMsg('Historical match dismissed and saved to your review history.');
     } catch {
       setErrorMsg('Unable to persist dismissed match.');
@@ -409,7 +409,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
     }
   };
 
-  const handleRequestReviewSupabaseMatch = async (m: ProfileMatchItem) => {
+  const handleRequestReviewArchiveMatch = async (m: ProfileMatchItem) => {
     if (!person || !canEdit || busyHintKey) return;
     const recordId = m.record.id;
     setBusyHintKey(`review:${recordId}`);
@@ -423,7 +423,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
         personName: `${person.firstName} ${person.lastName}`.trim(),
         match: m,
       });
-      setLocalReviewSupaIds((prev) => new Set(prev).add(recordId));
+      setLocalReviewArchiveIds((prev) => new Set(prev).add(recordId));
       onLogActivity?.('review_requested', `Requested review of historical match "${m.record.full_name}" for ${person.firstName} ${person.lastName}.`, person.id);
       setStatusMsg('Review request added to To-Do tasks. No changes were made to the family tree.');
     } catch {
@@ -474,15 +474,15 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
     setShowAddCitation(false);
     setHintSearchResults([]);
     setMergedCandidateKeys(new Set());
-    setSupaMatches([]);
-    setSupaHasSearched(false);
-    setSupaDbWarning(null);
-    setSupaMatchNote('');
-    setSupaSearchedSummary('');
-    setShowDismissedSupa(false);
-    setLocalDismissedSupaIds(new Set());
-    setLocalSavedSupaIds(new Set());
-    setLocalReviewSupaIds(new Set());
+    setArchiveMatches([]);
+    setArchiveHasSearched(false);
+    setArchiveDbWarning(null);
+    setArchiveMatchNote('');
+    setArchiveSearchedSummary('');
+    setShowDismissedArchive(false);
+    setLocalDismissedArchiveIds(new Set());
+    setLocalSavedArchiveIds(new Set());
+    setLocalReviewArchiveIds(new Set());
     setBusyHintKey(null);
 
     if (isCreatingNew) {
@@ -1834,12 +1834,12 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
           </p>
           <button
             type="button"
-            disabled={supaMatching}
-            onClick={() => void handleRunSupabasePersonMatch()}
+            disabled={archiveMatching}
+            onClick={() => void handleRunArchivePersonMatch()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 cursor-pointer shadow-xs shrink-0"
           >
-            {supaMatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {supaMatching ? 'Searching...' : 'Find Historical Records'}
+            {archiveMatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {archiveMatching ? 'Searching...' : 'Find Historical Records'}
           </button>
         </div>
       )}
@@ -3272,7 +3272,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
               </div>
             )}
 
-            {/* Connected Historical Records Database Discovery (Step 7) */}
+            {/* Connected Historical Records Database Discovery */}
             <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-900/60 bg-gradient-to-br from-emerald-50/70 to-teal-50/30 dark:from-emerald-950/30 dark:to-teal-950/10 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-serif font-semibold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
@@ -3281,55 +3281,55 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                 </p>
                 <button
                   type="button"
-                  disabled={supaMatching}
-                  onClick={() => void handleRunSupabasePersonMatch()}
+                  disabled={archiveMatching}
+                  onClick={() => void handleRunArchivePersonMatch()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-900 text-white hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 disabled:opacity-60 cursor-pointer shadow-sm"
                 >
-                  {supaMatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                  {supaMatching ? 'Searching Database...' : 'Find Historical Records'}
+                  {archiveMatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {archiveMatching ? 'Searching Database...' : 'Find Historical Records'}
                 </button>
               </div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                 Searches connected historical records using {person.firstName}&apos;s name, alternate names, birth/death dates, places of residence, parents, spouses, known children, and other documented family relationships. Nothing is ever changed or merged automatically.
               </p>
 
-              {supaSearchedSummary && (
+              {archiveSearchedSummary && (
                 <p className="text-[11px] text-emerald-900/75 dark:text-emerald-300/80">
-                  Context included: {supaSearchedSummary}
+                  Context included: {archiveSearchedSummary}
                 </p>
               )}
 
-              {supaDbWarning && (
+              {archiveDbWarning && (
                 <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>{supaDbWarning}</span>
+                  <span>{archiveDbWarning}</span>
                 </div>
               )}
 
-              {supaMatchNote && (
-                <p className="text-[11px] text-zinc-500 italic">{supaMatchNote}</p>
+              {archiveMatchNote && (
+                <p className="text-[11px] text-zinc-500 italic">{archiveMatchNote}</p>
               )}
 
-              {supaHasSearched && !supaMatching && !supaDbWarning && supaMatches.length === 0 && (
+              {archiveHasSearched && !archiveMatching && !archiveDbWarning && archiveMatches.length === 0 && (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400 py-1">
                   No matching historical records were returned from the connected database.
                 </p>
               )}
 
               {(() => {
-                const enriched = supaMatches.map((m) => ({
+                const enriched = archiveMatches.map((m) => ({
                   m,
                   dismissed:
-                    localDismissedSupaIds.has(m.record.id) ||
+                    localDismissedArchiveIds.has(m.record.id) ||
                     isRecordDismissedForPerson(person.id, m.record.id, hints),
                   saved:
-                    localSavedSupaIds.has(m.record.id) ||
+                    localSavedArchiveIds.has(m.record.id) ||
                     isRecordSavedForPerson(person.id, m.record.id, citations),
                   reviewRequested:
-                    localReviewSupaIds.has(m.record.id) ||
+                    localReviewArchiveIds.has(m.record.id) ||
                     isRecordReviewRequestedForPerson(person.id, m.record.id, tasks),
                 }));
-                const visibleMatches = showDismissedSupa
+                const visibleMatches = showDismissedArchive
                   ? enriched
                   : enriched.filter((x) => !x.dismissed);
                 const dismissedCount = enriched.filter((x) => x.dismissed).length;
@@ -3345,11 +3345,11 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                       {dismissedCount > 0 && (
                         <button
                           type="button"
-                          onClick={() => setShowDismissedSupa((prev) => !prev)}
+                          onClick={() => setShowDismissedArchive((prev) => !prev)}
                           className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
                         >
                           <EyeOff className="w-3 h-3" />
-                          {showDismissedSupa ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`}
+                          {showDismissedArchive ? 'Hide dismissed' : `Show dismissed (${dismissedCount})`}
                         </button>
                       )}
                     </div>
@@ -3488,7 +3488,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                                 <button
                                   type="button"
                                   disabled={anyBusy || saved}
-                                  onClick={() => void handleCiteSupabaseRecordToPerson(m)}
+                                  onClick={() => void handleCiteArchiveRecordToPerson(m)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-emerald-900 text-white dark:bg-emerald-600 hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
                                 >
                                   {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <BookmarkPlus className="w-3 h-3" />}
@@ -3499,7 +3499,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                                 <button
                                   type="button"
                                   disabled={anyBusy}
-                                  onClick={() => void handleRequestReviewSupabaseMatch(m)}
+                                  onClick={() => void handleRequestReviewArchiveMatch(m)}
                                   className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-50 cursor-pointer"
                                 >
                                   {isReviewing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Flag className="w-3 h-3" />}
@@ -3510,7 +3510,7 @@ export const PersonInspector: React.FC<PersonInspectorProps> = ({
                                 <button
                                   type="button"
                                   disabled={anyBusy}
-                                  onClick={() => void handleDismissSupabaseMatch(m)}
+                                  onClick={() => void handleDismissArchiveMatch(m)}
                                   className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
                                 >
                                   {isDismissing && <Loader2 className="w-3 h-3 animate-spin" />}

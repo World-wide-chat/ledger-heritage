@@ -1556,9 +1556,7 @@ export const PublicGenealogyDiscovery: React.FC<PublicGenealogyDiscoveryProps> =
           ) : filteredLocations.length === 0 ? (
             <div className="p-6 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#121821] text-xs text-zinc-600 dark:text-zinc-400 space-y-2">
               <p>
-                {overview?.recordsTableMissing
-                  ? 'Location indexes will populate automatically once the historical_records migration is run and approved public records are published.'
-                  : 'No public historical locations have been indexed yet.'}
+                No public historical locations have been indexed yet.
               </p>
               <button
                 type="button"
